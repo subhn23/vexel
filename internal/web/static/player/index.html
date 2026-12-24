@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vexel Player</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link id="brandTheme" rel="stylesheet" href="/brand/theme.css" />
+</head>
+<body>
+  <div id="stage" class="stage">
+    <video id="videoA" class="layer hidden" playsinline autoplay></video>
+    <img id="imageA" class="layer hidden" alt="" />
+    <img id="imageB" class="layer hidden" alt="" />
+    <img id="castImg" class="layer cast-layer hidden" alt="" />
+
+    <div id="standby" class="standby">
+      <div class="standby-card">
+        <div class="vexel-pill">
+          
+          <span>Vexel</span><span class="hidden" data-brand></span>
+        </div>
+        <h1 id="standbyTitle">Vexel Ready</h1>
+        <p id="standbySub">Auto-connecting to Control Centre...</p>
+        <div class="meta-line" id="standbyMeta"></div>
+      </div>
+    </div>
+
+    <div id="statusBadge" class="status-badge hidden"></div>
+  </div>
+
+  <script src="/player/player.js"></script>
+  <script src="/admin/brand.js"></script>
+</body>
+</html>

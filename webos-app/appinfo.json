@@ -1,0 +1,20 @@
+{
+  "id": "com.vexel.player",
+  "version": "1.0.0",
+  "vendor": "Vexel",
+  "type": "web",
+  "main": "index.html",
+  "title": "Vexel",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgColor": "#000000",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": true,
+  "resolution": "1920x1080",
+  "requiredPermissions": [
+    "time.query",
+    "device.info",
+    "network.info",
+    "system.operation"
+  ]
+}

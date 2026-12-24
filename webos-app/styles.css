@@ -1,0 +1,113 @@
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  color: #f2f2ec;
+  font-family: "IBM Plex Sans", sans-serif;
+  cursor: none;
+}
+
+.stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center center;
+  background: #000;
+  transition: opacity 0.6s ease;
+}
+
+.cast-layer {
+  max-width: 100%;
+  max-height: 100%;
+  transition: none;
+}
+
+.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.standby {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #161616;
+  transition: opacity 0.4s ease;
+}
+.standby.hidden { opacity: 0; pointer-events: none; }
+
+.standby-card {
+  text-align: center;
+  max-width: 620px;
+  padding: 40px 48px;
+  border-radius: 0;
+  background: rgba(243, 243, 239, 0.06);
+  border: 1px solid rgba(243, 243, 239, 0.12);
+}
+
+.vexel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-radius: 0;
+  background: #0f62fe;
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 600;
+  margin-bottom: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.standby-card h1 {
+  margin: 0 0 10px;
+  font-size: 2.1rem;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+}
+.standby-card p { margin: 0 0 14px; color: #a1a198; font-size: 1.05rem; }
+.meta-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+  color: #787870;
+}
+
+.status-badge {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  background: rgba(15, 31, 71, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  padding: 10px 18px;
+  border-radius: 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: #f2f2ec;
+  cursor: pointer;
+  pointer-events: auto;
+}

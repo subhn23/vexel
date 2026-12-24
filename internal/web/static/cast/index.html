@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vexel Cast — Share Screen to TV</title>
+  <script src="/admin/theme.js"></script>
+  <link rel="stylesheet" href="/admin/tokens.css" />
+  <link rel="stylesheet" href="/cast/styles.css" />
+  <link rel="stylesheet" href="/admin/sutra.css" />
+  <link id="brandTheme" rel="stylesheet" href="/brand/theme.css" />
+</head>
+<body>
+  <div class="shell-frame">
+    <header class="shell-header">
+      <div class="folder-tab">
+        <a class="circle-action" href="/" title="Back to Control Centre">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 12H5M12 19l-7-7 7-7"></path>
+          </svg>
+        </a>
+        <div class="folder-title-wrap">
+          <span class="folder-title">Vexel Cast</span>
+          <span class="brand-chip hidden" data-brand></span>
+        </div>
+        <span class="tab-fillet" aria-hidden="true"></span>
+      </div>
+
+      <div class="top-actions">
+        <span class="status-pill"><span id="wsDot" class="live-dot"></span><span id="wsStatus">Connecting</span></span>
+        <button class="theme-switch" id="btnThemeSwitch" type="button" title="Toggle Light / Dark mode">
+          <span class="theme-thumb"></span>
+          <span class="theme-opt" data-t="light">☀</span>
+          <span class="theme-opt" data-t="dark">☾</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="canvas">
+      <div id="httpsNotice" class="https-banner hidden"></div>
+
+      <div class="cast-layout">
+        <!-- Left: Target TV Selector -->
+        <section class="bento-panel">
+          <div class="panel-head">
+            <div>
+              <h2>1. Select Target Displays</h2>
+              <p class="muted">Pick one or more connected TVs to receive your screen, window, or browser tab.</p>
+            </div>
+            <div class="inline-actions">
+              <button class="pill-btn soft xs" id="btnSelectAll">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Select All Online</span>
+              </button>
+              <button class="pill-btn soft xs" id="btnClearTargets">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                <span>Clear</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="tvSelectGrid" class="tv-select-grid"></div>
+        </section>
+
+        <!-- Right: Device Screen Share Controls + Preview -->
+        <section class="bento-panel">
+          <div class="panel-head">
+            <div>
+              <h2>2. Cast Entire Display / Window / Tab</h2>
+              <p class="muted">Streams live over Vexel HTTP/WebSocket — zero client interaction needed on the TV.</p>
+            </div>
+          </div>
+
+          <div class="cast-controls">
+            <label>Device Label (shown on TV status)
+              <input type="text" id="casterLabel" placeholder="Reception MacBook" />
+            </label>
+            <label>Stream Profile
+              <select id="streamPreset">
+                <option value="1920,1080,12,0.88" selected>1080p Crisp (12 fps)</option>
+                <option value="1920,1080,20,0.85">1080p Smooth (20 fps)</option>
+                <option value="3840,2160,10,0.88">Native / 4K Ultra Crisp (10 fps)</option>
+                <option value="1280,720,24,0.82">720p Fast (24 fps)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="preview-box">
+            <video id="localPreview" class="hidden" muted autoplay playsinline></video>
+            <div id="previewEmpty" class="preview-empty">
+              <div class="preview-icon">
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="13" rx="2.5"></rect><path d="M8 21h8M12 17v4"></path></svg>
+              </div>
+              <div>Select TV(s) on the left and click <strong>Share Screen</strong> below</div>
+            </div>
+            <div id="streamStats" class="stream-stats hidden"></div>
+          </div>
+
+          <div class="cast-cta-row">
+            <button id="btnStartCast" class="pill-btn brand lg">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"></path><circle cx="2" cy="20" r="1"></circle></svg>
+              <span>Share Screen / Window / Tab</span>
+            </button>
+            <button id="btnStopCast" class="pill-btn danger lg hidden">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+              <span>Stop Casting</span>
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="authModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Sign In to Vexel Cast</h3>
+      </div>
+      <p class="muted" id="castAuthSub">Enter your credentials. Only displays permitted for your account will appear.</p>
+      <form id="authForm" class="cast-controls" style="grid-template-columns: 1fr;">
+        <label>Username <input type="text" id="authUsername" autocomplete="username" placeholder="username" required /></label>
+        <label>Password <input type="password" id="authPassword" autocomplete="current-password" placeholder="Password" required /></label>
+        <label>TOTP Code (required for Admin) <input type="text" id="authTotp" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code" /></label>
+        <div id="authError" class="muted hidden" style="color: var(--accent-coral);"></div>
+        <button type="submit" class="pill-btn brand">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/cast/cast.js"></script>
+  <script src="/admin/select.js"></script>
+  <script src="/admin/brand.js"></script>
+</body>
+</html>

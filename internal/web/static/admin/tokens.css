@@ -1,0 +1,76 @@
+/* Sutra UI tokens: square, flat, bordered. IBM Plex (SIL OFL, see /fonts). */
+@font-face { font-family: "IBM Plex Sans"; font-weight: 100 700; font-display: swap; src: url("/fonts/IBMPlexSans.ttf") format("truetype"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url("/fonts/IBMPlexMono-Regular.ttf") format("truetype"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 600; font-display: swap; src: url("/fonts/IBMPlexMono-SemiBold.ttf") format("truetype"); }
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-shell: #f4f4f4;
+  --bg-canvas: #f4f4f4;
+  --bg-surface: #ffffff;
+  --bg-surface-2: #ffffff;
+  --bg-surface-muted: #e8e8e8;
+  --bg-field: #e8e8e8;
+  --bg-capsule-dark: #393939;
+  --bg-capsule-ink: #0f62fe;
+
+  --text-primary: #161616;
+  --text-secondary: #525252;
+  --text-muted: #525252;
+  --text-on-dark: #161616;
+  --text-on-capsule: #ffffff;
+  --text-accent: #0043ce;
+
+  --border-hairline: #c6c6c6;
+  --border-strong: #8d8d8d;
+  --connector-line: #c6c6c6;
+  --focus: #0f62fe;
+
+  --brand-blue: #0043ce;
+  --brand-gradient: #0f62fe;
+  --accent-brand: #0f62fe;
+  --accent-brand-soft: rgba(15, 98, 254, 0.12);
+  --accent-brand-ink: #ffffff;
+  --accent-coral: #da1e28;
+  --accent-sage: #198038;
+  --accent-notice: #8e6a00;
+
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-shell: #161616;
+  --bg-canvas: #161616;
+  --bg-surface: #262626;
+  --bg-surface-2: #303030;
+  --bg-surface-muted: #393939;
+  --bg-field: #393939;
+  --bg-capsule-dark: #6f6f6f;
+  --bg-capsule-ink: #0f62fe;
+
+  --text-primary: #f4f4f4;
+  --text-secondary: #c6c6c6;
+  --text-muted: #c6c6c6;
+  --text-on-dark: #f4f4f4;
+  --text-on-capsule: #ffffff;
+  --text-accent: #78a9ff;
+
+  --border-hairline: #525252;
+  --border-strong: #8d8d8d;
+  --connector-line: #525252;
+  --focus: #ffffff;
+
+  --brand-blue: #78a9ff;
+  --brand-gradient: #0f62fe;
+  --accent-brand: #0f62fe;
+  --accent-brand-soft: rgba(15, 98, 254, 0.12);
+  --accent-brand-ink: #ffffff;
+  --accent-coral: #ff8389;
+  --accent-sage: #42be65;
+  --accent-notice: #f1c21b;
+}

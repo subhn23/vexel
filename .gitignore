@@ -1,0 +1,14 @@
+# Runtime state and uploaded media
+data/
+media/*
+!media/.gitkeep
+
+# Built webOS packages & binaries
+webos-app/dist/
+*.ipk
+tv-control
+vexel
+
+# OS / Editor
+.DS_Store
+*.swp

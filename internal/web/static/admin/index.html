@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vexel — TV &amp; Signage Control Centre</title>
+  <script src="/admin/theme.js"></script>
+  <link rel="stylesheet" href="/admin/tokens.css" />
+  <link rel="stylesheet" href="/admin/styles.css" />
+  <link rel="stylesheet" href="/admin/sutra.css" />
+  <link id="brandTheme" rel="stylesheet" href="/brand/theme.css" />
+</head>
+<body>
+  <div class="shell-frame">
+    <!-- Top Dark Bezel Header with Curved Folder Tab on Left + Pill Tabs on Right -->
+    <header class="shell-header">
+      <div class="folder-tab">
+        <a id="btnTestPlayer" class="circle-action" href="/player/?id=preview-browser&type=browser" target="_blank" title="Open Test Player">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="6 4 20 12 6 20 6 4"></polygon>
+          </svg>
+        </a>
+        <div class="folder-title-wrap">
+          <span class="folder-title" id="viewTitle">Vexel</span>
+        </div>
+        <span class="tab-fillet" aria-hidden="true"></span>
+      </div>
+
+      <nav class="top-pills" aria-label="Primary views">
+        <button class="nav-pill-btn active" data-view="displays">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="13" rx="2.5"></rect><path d="M8 21h8M12 17v4"></path></svg>
+          <span>Displays</span>
+        </button>
+        <button class="nav-pill-btn" data-view="media">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="8.5" cy="9.5" r="1.5"></circle><path d="M21 15l-5-4-6 6-2-2-5 5"></path></svg>
+          <span>Media Library</span>
+        </button>
+        <button class="nav-pill-btn" data-view="default">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M17 2l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 22l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+          <span>Default Loop</span>
+        </button>
+        <button class="nav-pill-btn" data-view="users">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><path d="M20 8v6M23 11h-6"></path></svg>
+          <span>Users</span>
+        </button>
+        <button class="nav-pill-btn" data-view="deploy">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><circle cx="12" cy="19.5" r="1"></circle></svg>
+          <span>Deploy &amp; DNS</span>
+        </button>
+
+        <button class="nav-pill-btn" data-view="settings">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"></path><circle cx="16" cy="6" r="2"></circle><circle cx="8" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>
+          <span>Settings</span>
+        </button>
+
+        <a id="btnCastLink" class="nav-pill-btn" href="/cast/" target="_blank" style="text-decoration:none;">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"></path><circle cx="2" cy="20" r="1"></circle></svg>
+          <span>Cast Screen ↗</span>
+        </a>
+
+        <button class="theme-switch" id="btnThemeSwitch" type="button" title="Toggle Light / Dark mode">
+          <span class="theme-thumb"></span>
+          <span class="theme-opt" data-t="light">☀</span>
+          <span class="theme-opt" data-t="dark">☾</span>
+        </button>
+
+        <span class="nav-pill-btn hidden" id="userBadge" style="cursor:default;">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+          <span id="userBadgeText"></span>
+        </span>
+        <button class="nav-pill-btn hidden" id="btnLogout" type="button" title="Sign out">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+          <span>Logout</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main Warm Stone / Charcoal Canvas -->
+    <main class="canvas">
+      <!-- Top Hero / KPI Strip matching reference header -->
+      <section class="hero-strip">
+        <div class="identity-card">
+          <div class="identity-emblem" data-brand-logo>
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13"></rect><path d="M8 21h8M12 17v4"></path></svg>
+          </div>
+          <div>
+            <div class="id-eyebrow"><span id="wsDot" class="live-dot"></span><span id="wsStatus">Connecting</span></div>
+            <div class="id-name" data-brand>Vexel</div>
+            <div class="id-sub">Vexel Fleet</div>
+          </div>
+        </div>
+
+        <div class="kpi-cluster">
+          <div class="kpis">
+            <div class="kpi">
+              <div class="kpi-label">Default Mode</div>
+              <div class="kpi-val" id="kpiMode">Playlist</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Displays Live</div>
+              <div class="kpi-val"><span id="kpiOnline">0</span><small id="kpiTotal">/0</small></div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Media Assets</div>
+              <div class="kpi-val"><span id="kpiMedia">0</span><small>items</small></div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Slide Interval</div>
+              <div class="kpi-val"><span id="kpiSlide">8</span><small>sec</small></div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Control Host</div>
+              <div class="kpi-val kpi-host" id="kpiHost">—</div>
+            </div>
+          </div>
+
+          <div class="chip-bar" id="contextFilterBar">
+            <button class="icon-circle" id="btnDiscover" title="Scan LG TVs (SSDP)">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="12" x2="18" y2="6"></line></svg>
+            </button>
+            <div class="chips" id="tvFilterChips">
+              <button class="chip active" data-filter="all">All Displays</button>
+              <button class="chip" data-filter="online">Online</button>
+              <button class="chip" data-filter="offline">Offline</button>
+              <button class="chip" data-filter="consumer">Consumer TV</button>
+              <button class="chip" data-filter="signage">Signage</button>
+            </div>
+            <input type="search" id="tvSearch" class="pill-search" placeholder="Filter name, IP, MAC..." />
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 1: LIVE DISPLAYS (Node-Flow + Bento Cards) -->
+      <section id="view-displays" class="view active">
+        <div class="flow-rail">
+          <div class="rail-node volt">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="12" rx="2.5"></rect><path d="M8 20h8M12 16v4"></path></svg>
+          </div>
+          <span class="rail-label" id="railSummary">Auto-syncing over Wi-Fi</span>
+          <span class="rail-line"></span>
+          <button class="rail-plus" id="btnQuickUploadJump" title="Upload media">+</button>
+        </div>
+
+        <div id="pendingSection" class="pending-banner hidden">
+          <div class="section-label">Pending Display Admission</div>
+          <div id="pendingGrid" class="pending-grid"></div>
+        </div>
+
+        <div class="displays-layout" id="displaysLayout">
+          <div id="tvGrid" class="tv-grid"></div>
+
+          <aside id="tvInspector" class="bento-inspector hidden">
+            <div class="inspector-head">
+              <div>
+                <h2 id="inspTitle">Display</h2>
+                <div class="mono muted" id="inspSub"></div>
+              </div>
+              <button class="circle-btn" id="btnCloseInspector" title="Close">✕</button>
+            </div>
+
+            <div class="insp-section">
+              <div class="section-label">Cast Content Directly</div>
+              <p class="muted hidden" id="inspOfflineNote">This display is disconnected. Playback controls are off; cast and revert apply when it reconnects.</p>
+              <div class="cast-picker">
+                <select id="inspMediaSelect"></select>
+                <button class="pill-btn dark" id="btnInspPlaySelected">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+                  <span>Cast Now</span>
+                </button>
+              </div>
+              <div class="btn-row mt10">
+                <button class="pill-btn soft" id="btnTVDefault">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+                  <span>Revert to Default</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="stop_cast">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+                  <span>Stop Live Cast</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="reload">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                  <span>Reload App</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="insp-section">
+              <div class="section-label">Playback &amp; Audio</div>
+              <div class="btn-row">
+                <button class="pill-btn soft" data-tv-cmd="resume">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+                  <span>Play</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="pause">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+                  <span>Pause</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="prev">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg>
+                  <span>Prev</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="next">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+                  <span>Next</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="mute">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+                  <span>Mute</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="unmute">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+                  <span>Unmute</span>
+                </button>
+              </div>
+              <div class="vol-row">
+                <span class="muted">Volume</span>
+                <input type="range" id="inspVolume" min="0" max="100" value="50" />
+                <span class="mono" id="inspVolVal">50%</span>
+              </div>
+            </div>
+
+            <div class="insp-section" id="inspIdentitySection">
+              <div class="section-label">Display Identity</div>
+              <form id="tvMetaForm" class="meta-form">
+                <label>Friendly Name <input type="text" id="metaName" /></label>
+                <label>Group <input type="text" id="metaGroup" /></label>
+                <label>Display Type
+                  <select id="metaType">
+                    <option value="consumer">Consumer TV</option>
+                    <option value="signage">Signage Display</option>
+                    <option value="browser">Browser Player</option>
+                    <option value="unknown">Unknown</option>
+                  </select>
+                </label>
+                <label>Wi-Fi / LAN MAC <input type="text" id="metaMAC" placeholder="AA:BB:CC:DD:EE:FF" /></label>
+                <button type="submit" class="pill-btn dark">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline></svg>
+                  <span>Save Info</span>
+                </button>
+              </form>
+            </div>
+
+            <div class="insp-section" id="inspHardwareSection">
+              <div class="section-label">LG Hardware (SSAP / WoL / Signage)</div>
+              <div class="btn-row">
+                <button class="pill-btn soft" data-tv-cmd="wake">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                  <span>Wake (WoL)</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="launch_app">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"></rect><polygon points="10 8 15 10.5 10 13 10 8"></polygon></svg>
+                  <span>Launch Vexel</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="launch_browser">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                  <span>Launch Browser</span>
+                </button>
+                <button class="pill-btn soft" data-tv-cmd="toast">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+                  <span>Send Toast</span>
+                </button>
+                <button class="pill-btn danger" data-tv-cmd="power_off">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+                  <span>Power Off</span>
+                </button>
+                <button class="pill-btn danger" id="btnDeleteTV">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6M14 11v6"></path></svg>
+                  <span>Remove</span>
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 2: MEDIA LIBRARY -->
+      <section id="view-media" class="view">
+        <div class="toolbar">
+          <div class="chips" id="mediaFilterChips">
+            <button class="chip active" data-mfilter="all">All Media</button>
+            <button class="chip" data-mfilter="video">Videos</button>
+            <button class="chip" data-mfilter="image">Photos</button>
+          </div>
+          <div class="inline-actions">
+            <input type="search" id="mediaSearch" class="pill-search" placeholder="Search media..." />
+            <button class="pill-btn soft" id="btnRescan">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+              <span>Rescan Folder</span>
+            </button>
+            <button type="button" class="pill-btn dark" id="btnUploadMedia">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <span>Upload Media</span>
+            </button>
+            <input type="file" id="fileInput" multiple accept="video/*,image/*" hidden />
+          </div>
+        </div>
+
+        <div id="uploadDropzone" class="dropzone">
+          <div>Drop MP4 / WebM videos or JPG / PNG / WebP photos anywhere here</div>
+          <div id="uploadProgress" class="upload-progress hidden"></div>
+        </div>
+
+        <div id="mediaGrid" class="media-grid"></div>
+      </section>
+
+      <!-- VIEW 3: DEFAULT LOOP -->
+      <section id="view-default" class="view">
+        <div class="bento-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Default Auto-Play Loop</h2>
+              <p class="muted">Plays automatically when any TV connects — zero client-side approval required.</p>
+            </div>
+            <button class="pill-btn dark" id="btnSaveDefault">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span>Save &amp; Push Default</span>
+            </button>
+          </div>
+
+          <div class="mode-cards">
+            <button type="button" class="mode-card" data-mode="playlist">
+              <div class="mode-title">Mixed Playlist</div>
+              <div class="mode-desc">Plays videos and photo slides sequentially</div>
+            </button>
+            <button type="button" class="mode-card" data-mode="slideshow">
+              <div class="mode-title">Photo Slideshow</div>
+              <div class="mode-desc">Smooth crossfading photo carousel</div>
+            </button>
+            <button type="button" class="mode-card" data-mode="video">
+              <div class="mode-title">Video Loop</div>
+              <div class="mode-desc">Seamless looping video playback</div>
+            </button>
+          </div>
+
+          <div class="default-options">
+            <label>Slide Duration (sec)
+              <input type="number" id="defSlideSec" min="2" max="300" value="8" />
+            </label>
+            <label class="check"><input type="checkbox" id="defLoop" checked /> Loop Continuously</label>
+            <label class="check"><input type="checkbox" id="defMuted" /> Start Muted</label>
+          </div>
+
+          <div class="section-label mt16">Playlist Order (leave unchecked to auto-play all matching library media)</div>
+          <div id="defaultOrderList" class="order-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: USERS & PERMISSIONS -->
+      <section id="view-users" class="view">
+        <div class="deploy-grid">
+          <div class="bento-panel">
+            <div class="panel-head">
+              <div>
+                <h2 id="userFormTitle">Add User</h2>
+                <p class="muted">Admins require TOTP. Managers manage media &amp; playback on assigned TVs. Cast users can screen-cast to assigned TVs.</p>
+              </div>
+              <button type="button" class="pill-btn soft xs hidden" id="btnCancelEditUser">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                <span>Cancel Edit</span>
+              </button>
+            </div>
+            <form id="userForm" class="meta-form" style="grid-template-columns: 1fr 1fr;">
+              <label>Username <input type="text" id="uUsername" placeholder="e.g. opd_cast" required /></label>
+              <label>Role
+                <select id="uRole">
+                  <option value="cast">Cast (Screen Share Only)</option>
+                  <option value="manager">Manager (Media &amp; Playback)</option>
+                  <option value="admin">Admin (Full Control + TOTP)</option>
+                </select>
+              </label>
+              <label>Password <input type="password" id="uPassword" placeholder="Min 8 chars (leave blank to keep)" /></label>
+              <label>Allowed Groups (comma-separated) <input type="text" id="uGroups" placeholder="e.g. OPD, Lobby" /></label>
+              <div id="uTvsWrap" style="grid-column: 1 / -1;">
+                <div class="section-label">Allowed TVs</div>
+                <div id="uTvCheckboxes" class="user-tv-checks"></div>
+              </div>
+              <button type="submit" class="pill-btn dark" id="btnSaveUser">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
+                <span id="btnSaveUserText">Create User</span>
+              </button>
+            </form>
+          </div>
+
+          <div class="bento-panel">
+            <h2>Accounts</h2>
+            <p class="muted">Manage portal access and per-display permissions.</p>
+            <div id="usersList" class="kv-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: DEPLOY & NETWORK -->
+      <section id="view-deploy" class="view">
+        <div class="deploy-grid">
+          <div class="bento-panel">
+            <h2>Network &amp; DNS Endpoints</h2>
+            <p class="muted">Point a local DNS name (like <code>control.lan</code>) on your Wi-Fi DNS server to one of these LAN IPs so TVs never need static IPs.</p>
+            <div class="kv-list" id="deployEndpoints"></div>
+          </div>
+
+          <div class="bento-panel">
+            <h2>LG webOS Signage Displays</h2>
+            <p class="muted">Zero-touch boot &amp; auto-upgrade via SI Server Settings:</p>
+            <ol class="steps-list">
+              <li>Run <code>./webos-app/scripts/package-ipk.sh</code> to package <code>com.vexel.player</code></li>
+              <li>Open <strong>Settings → EZ Settings → SI Server Setting</strong> on the display</li>
+              <li>Set <strong>FQDN: ON</strong>, <strong>Launch Mode: Local</strong>, <strong>Type: IPK</strong></li>
+              <li>Enter the <strong>SI Server URL</strong> and run <strong>Remote Upgrade</strong></li>
+            </ol>
+          </div>
+
+          <div class="bento-panel">
+            <h2>Consumer LG webOS TVs</h2>
+            <p class="muted">Supports sideloaded <code>com.vexel.player</code> or Browser mode:</p>
+            <ol class="steps-list">
+              <li>Enable <strong>LG Connect Apps</strong> under External Devices</li>
+              <li>Enable <strong>Mobile TV On → Turn On via Wi-Fi</strong> for Wake-on-LAN</li>
+              <li>Click the radar scan button above to track dynamic DHCP IPs via SSDP</li>
+              <li>Launch Vexel or Browser Player directly from the display inspector</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: SETTINGS -->
+      <section id="view-settings" class="view">
+        <div class="deploy-grid">
+          <div class="bento-panel">
+            <h2>White-label</h2>
+            <p class="muted">Show your organisation's name and logo on the sign-in screen, console, cast page and player.</p>
+            <form id="brandForm" class="meta-form mt16" style="grid-template-columns: 1fr;">
+              <label>Organisation name <input type="text" id="brandName" maxlength="60" placeholder="Leave blank for the default" /></label>
+              <button type="submit" class="pill-btn dark">Save name</button>
+            </form>
+          </div>
+          <div class="bento-panel">
+            <h2>Logo</h2>
+            <p class="muted">PNG, JPEG, WebP or SVG, up to 512 KB. If you upload only one, it is used in both modes.</p>
+            <div class="section-label mt16">Light mode</div>
+            <div class="logo-preview light" data-logo-preview="light">No logo</div>
+            <div class="btn-row mt10">
+              <button type="button" class="pill-btn dark" data-logo-upload="light">Upload</button>
+              <button type="button" class="pill-btn danger" data-logo-remove="light">Remove</button>
+            </div>
+            <div class="section-label mt16">Dark mode</div>
+            <div class="logo-preview dark" data-logo-preview="dark">No logo</div>
+            <div class="btn-row mt10">
+              <button type="button" class="pill-btn dark" data-logo-upload="dark">Upload</button>
+              <button type="button" class="pill-btn danger" data-logo-remove="dark">Remove</button>
+            </div>
+            <input type="file" id="brandFile" class="hidden" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
+          </div>
+          <div class="bento-panel">
+            <h2>Primary colour</h2>
+            <p class="muted">Used for buttons, tabs and highlights. Very light or very dark colours are adjusted so text stays readable.</p>
+            <div class="swatches mt16" id="colorSwatches" role="group" aria-label="Preset colours"></div>
+            <form id="colorForm" class="meta-form mt16" style="grid-template-columns: 1fr;">
+              <label>Hex value <input type="text" id="brandColor" placeholder="#0f62fe" maxlength="7" pattern="#[0-9a-fA-F]{6}" required /></label>
+              <button type="submit" class="pill-btn dark">Save colour</button>
+            </form>
+            <div class="btn-row mt10">
+              <button type="button" class="pill-btn soft" id="btnColorFromLogo">Match logo</button>
+              <button type="button" class="pill-btn soft" id="btnColorReset">Reset to default</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Floating Capsule Dock (Reference Timeline Dock) -->
+      <footer class="bottom-dock" id="bottomDock">
+        <div class="dock-left">
+          <span class="dock-badge" id="dockBrand" data-brand>Vexel</span>
+          <span class="dock-sep"></span>
+          <button class="dock-pill" data-all-cmd="resume">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span>Resume All</span>
+          </button>
+          <button class="dock-pill" data-all-cmd="pause">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+            <span>Pause All</span>
+          </button>
+          <button class="dock-pill" data-all-cmd="mute">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+            <span>Mute All</span>
+          </button>
+          <button class="dock-pill" data-all-cmd="unmute">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+            <span>Unmute All</span>
+          </button>
+        </div>
+        <div class="dock-right">
+          <button class="dock-pill volt" id="btnAllDefault">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+            <span>All → Default</span>
+            <span class="dock-count" id="dockTvCount">0</span>
+          </button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Cast Modal -->
+  <div id="castModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="castModalTitle">Cast Media</h3>
+        <button class="circle-btn" id="btnCloseCastModal">✕</button>
+      </div>
+      <div id="castTargets" class="cast-targets"></div>
+    </div>
+  </div>
+
+  <!-- First-run admin setup -->
+  <div id="setupModal" class="modal-backdrop auth-screen hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="auth-brand"><span data-brand-logo class="hidden"></span><span>Vexel</span><span class="brand-chip hidden" data-brand></span></div>
+        <h3>Create the admin account</h3>
+      </div>
+      <form id="setupForm1" class="meta-form" style="grid-template-columns: 1fr;">
+        <p class="muted">Step 1 of 2. No accounts exist yet.</p>
+        <label>Username <input type="text" id="setupUsername" value="admin" autocomplete="username" required /></label>
+        <label>Password (at least 8 characters) <input type="password" id="setupPassword" autocomplete="new-password" minlength="8" required /></label>
+        <label>Confirm password <input type="password" id="setupPassword2" autocomplete="new-password" required /></label>
+        <div id="setupErr1" class="error-text hidden" role="alert"></div>
+        <button type="submit" class="pill-btn dark">Continue</button>
+      </form>
+      <form id="setupForm2" class="meta-form hidden" style="grid-template-columns: 1fr;">
+        <p class="muted">Step 2 of 2. Scan this with your authenticator app, then enter the code it shows.</p>
+        <div class="qr-box">
+          <img id="setupQrImg" alt="Authenticator QR code" />
+          <div class="mono" id="setupSecretText"></div>
+        </div>
+        <label>6-digit code <input type="text" id="setupTotpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required /></label>
+        <div id="setupErr2" class="error-text hidden" role="alert"></div>
+        <button type="submit" class="pill-btn dark">Verify and finish</button>
+        <button type="button" class="pill-btn link" id="btnSetupBack">Back</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Sign in: password first, then a code only for accounts that need one -->
+  <div id="authModal" class="modal-backdrop auth-screen hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="auth-brand"><span data-brand-logo class="hidden"></span><span>Vexel</span><span class="brand-chip hidden" data-brand></span></div>
+        <h3 id="authTitle">Sign in</h3>
+      </div>
+      <form id="authForm" class="meta-form" style="grid-template-columns: 1fr;">
+        <div id="authStepPassword" class="meta-form" style="grid-template-columns: 1fr;">
+          <label>Username <input type="text" id="authUsername" autocomplete="username" required /></label>
+          <label>Password <input type="password" id="authPassword" autocomplete="current-password" required /></label>
+        </div>
+        <div id="authStepCode" class="meta-form hidden" style="grid-template-columns: 1fr;">
+          <p class="muted" id="authHint"></p>
+          <div id="authEnroll" class="qr-box hidden">
+            <img id="authQrImg" alt="Authenticator QR code" />
+            <div class="mono" id="authSecretText"></div>
+          </div>
+          <label>6-digit code <input type="text" id="authTotp" inputmode="numeric" autocomplete="one-time-code" maxlength="7" /></label>
+        </div>
+        <div id="authError" class="error-text hidden" role="alert"></div>
+        <button type="submit" class="pill-btn dark" id="authSubmit">Continue</button>
+        <button type="button" class="pill-btn link hidden" id="authBack">Back</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/admin/app.js"></script>
+  <script src="/admin/select.js"></script>
+  <script src="/admin/brand.js"></script>
+</body>
+</html>
