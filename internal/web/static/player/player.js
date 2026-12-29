@@ -1,96 +1,150 @@
+// Runs in the browsers built into LG TVs, some more than ten years old, so this
+// folder is written in ES5 by hand: no const/let, arrow functions, template
+// strings, Promises, URL or URLSearchParams. TestPlayerRunsOnOldTVs checks it.
 (function () {
-  const qs = new URLSearchParams(location.search);
-  const config = window.TVCTRL_CONFIG || {};
+  var config = window.TVCTRL_CONFIG || {};
+
+  function parseQuery(search) {
+    var out = {};
+    var parts = search.replace(/^\?/, "").split("&");
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      var eq = parts[i].indexOf("=");
+      var name = eq < 0 ? parts[i] : parts[i].slice(0, eq);
+      var value = eq < 0 ? "" : parts[i].slice(eq + 1).replace(/\+/g, " ");
+      try { out[decodeURIComponent(name)] = decodeURIComponent(value); } catch (_) {}
+    }
+    return out;
+  }
+
+  var qs = parseQuery(location.search);
+  var pageOrigin = location.protocol + "//" + location.host;
+
+  // Rewrites the page's own address, so a reload uses the changed values.
+  function updateQuery(changes) {
+    if (!/^https?:$/.test(location.protocol) || !window.history || !window.history.replaceState) return;
+    var parts = [], key;
+    for (key in changes) {
+      if (changes[key] === null) delete qs[key];
+      else qs[key] = changes[key];
+    }
+    for (key in qs) parts.push(encodeURIComponent(key) + "=" + encodeURIComponent(qs[key]));
+    try {
+      window.history.replaceState({}, "", location.pathname + (parts.length ? "?" + parts.join("&") : ""));
+    } catch (_) {}
+  }
+
+  function readStore(key) {
+    try { return localStorage.getItem(key) || ""; } catch (_) { return ""; }
+  }
+  function writeStore(key, value) {
+    try {
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    } catch (_) {}
+  }
 
   function resolveServerHttp() {
-    const rawOverride = qs.get("server");
-    if (rawOverride) {
-      try {
-        const parsed = new URL(rawOverride, location.origin);
-        if (config.allowServerOverride === true || parsed.origin === location.origin) {
-          return parsed.origin.replace(/\/$/, "");
-        }
-      } catch (_) {}
+    if (qs.server) {
+      var a = document.createElement("a");
+      a.href = qs.server;
+      var origin = a.protocol + "//" + a.host;
+      if (/^https?:$/.test(a.protocol) && a.host && (config.allowServerOverride === true || origin === pageOrigin)) {
+        return origin;
+      }
     }
-    return (config.serverUrl || location.origin).replace(/\/$/, "");
+    return (config.serverUrl || pageOrigin).replace(/\/$/, "");
   }
 
   function resolveInitialToken() {
-    const fromQuery = qs.get("token");
+    var fromQuery = qs.token;
     if (fromQuery) {
-      try {
-        if ((location.protocol === "http:" || location.protocol === "https:") && window.history && window.history.replaceState) {
-          const clean = new URL(location.href);
-          clean.searchParams.delete("token");
-          window.history.replaceState({}, "", clean.toString());
-        }
-      } catch (_) {}
+      updateQuery({ token: null });
       return fromQuery;
     }
-    return config.playerToken || localStorage.getItem("tvctrl_device_token") || "";
+    // This display's own credential comes before the shared enrolment token.
+    return readStore("tvctrl_device_token") || config.playerToken || "";
   }
 
-  const serverHttp = resolveServerHttp();
-  const serverWs = serverHttp.replace(/^http/, "ws");
-  let deviceToken = resolveInitialToken();
+  var serverHttp = resolveServerHttp();
+  var serverWs = serverHttp.replace(/^http/, "ws");
+  var deviceToken = resolveInitialToken();
 
   function getDeviceId() {
-    const fromQuery = qs.get("id");
-    if (fromQuery) return fromQuery;
-    let id = localStorage.getItem("tvctrl_device_id");
+    if (qs.id) return qs.id;
+    var id = readStore("tvctrl_device_id");
     if (!id) {
-      if (window.crypto && typeof window.crypto.randomUUID === "function") {
-        id = "tv-" + window.crypto.randomUUID().slice(0, 12);
-      } else {
-        id = "tv-" + Math.random().toString(36).slice(2, 10);
-      }
-      localStorage.setItem("tvctrl_device_id", id);
+      id = "tv-" + (Math.random().toString(36) + Math.random().toString(36)).replace(/0\./g, "").slice(0, 12);
+      writeStore("tvctrl_device_id", id);
     }
     return id;
   }
 
-  let deviceId = getDeviceId();
-  const displayType = qs.get("type") || (window.PalmSystem ? "consumer" : "browser");
+  var deviceId = getDeviceId();
+  var displayType = qs.type || (window.PalmSystem ? "consumer" : "browser");
 
-  const videoEl = document.getElementById("videoA");
-  const imgA = document.getElementById("imageA");
-  const imgB = document.getElementById("imageB");
-  const castImg = document.getElementById("castImg");
-  const standbyEl = document.getElementById("standby");
-  const standbyTitle = document.getElementById("standbyTitle");
-  const standbySub = document.getElementById("standbySub");
-  const standbyMeta = document.getElementById("standbyMeta");
-  const statusBadge = document.getElementById("statusBadge");
+  var videoEl = document.getElementById("videoA");
+  var imgA = document.getElementById("imageA");
+  var imgB = document.getElementById("imageB");
+  var castImg = document.getElementById("castImg");
+  var standbyEl = document.getElementById("standby");
+  var standbyTitle = document.getElementById("standbyTitle");
+  var standbySub = document.getElementById("standbySub");
+  var standbyMeta = document.getElementById("standbyMeta");
+  var statusBadge = document.getElementById("statusBadge");
 
-  let socket = null;
-  let heartbeatTimer = null;
-  let reconnectDelay = 2000;
-  let activeImgSlot = 0;
-  let slideTimer = null;
-  let retryTimer = null;
-  let retryDelay = 3000;
-  let currentSpec = null;
-  let currentItems = [];
-  let currentIndex = 0;
-  let paused = false;
-  let adminMuted = false;
-  let playGeneration = 0;
-  let castingActive = false;
-  let prevCastUrl = null;
+  var socket = null;
+  var heartbeatTimer = null;
+  var reconnectDelay = 2000;
+  var activeImgSlot = 0;
+  var slideTimer = null;
+  var retryTimer = null;
+  var retryDelay = 3000;
+  var currentSpec = null;
+  var currentItems = [];
+  var currentIndex = 0;
+  var paused = false;
+  var adminMuted = false;
+  var playGeneration = 0;
+  var castingActive = false;
+  var prevCastUrl = null;
+  var videoBlobUrl = null;
+  var imageBlobUrls = [null, null];
 
-  standbyMeta.textContent = `Device ID: ${deviceId} · Server: ${serverHttp}`;
+  standbyMeta.textContent = "Device ID: " + deviceId + " · Server: " + serverHttp;
 
   function mediaUrl(filename) {
-    const base = `${serverHttp}/media/${encodeURIComponent(filename)}`;
-    return deviceToken ? `${base}?token=${encodeURIComponent(deviceToken)}` : base;
+    var base = serverHttp + "/media/" + encodeURIComponent(filename);
+    return deviceToken ? base + "?token=" + encodeURIComponent(deviceToken) : base;
+  }
+
+  function connected() {
+    return !!socket && socket.readyState === WebSocket.OPEN;
+  }
+
+  // Finds where to play an item from. The server is preferred, because some TVs
+  // cannot play stored video; the stored copy covers an outage. Calls
+  // done(url, blobUrl): blobUrl is set when the copy is used.
+  function sourceFor(item, preferStored, done) {
+    if (connected() && !preferStored) return done(mediaUrl(item.filename), null);
+    window.MediaCache.get(item, function (blob) {
+      if (!blob) return done(mediaUrl(item.filename), null);
+      var url = URL.createObjectURL(blob);
+      done(url, url);
+    });
+  }
+
+  function releaseVideoBlob() {
+    if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl);
+    videoBlobUrl = null;
   }
 
   function reportStatus(state, item, extraErr) {
-    const payload = {
+    var payload = {
       type: "status",
-      deviceId,
+      deviceId: deviceId,
       status: {
-        state,
+        state: state,
         currentTitle: item ? item.filename : "",
         currentId: item ? item.id : "",
         mode: currentSpec ? currentSpec.mode : "",
@@ -116,7 +170,7 @@
 
   function updateAudioHint() {
     if (!statusBadge) return;
-    const videoActive = !videoEl.classList.contains("hidden") && !castingActive;
+    var videoActive = !videoEl.classList.contains("hidden") && !castingActive;
     if (videoActive && !adminMuted && videoEl.muted) {
       statusBadge.textContent = "Tap anywhere on screen to enable sound";
       statusBadge.classList.remove("hidden");
@@ -133,6 +187,7 @@
     videoEl.pause();
     videoEl.removeAttribute("src");
     videoEl.load();
+    releaseVideoBlob();
     videoEl.classList.add("hidden");
     imgA.classList.add("hidden");
     imgB.classList.add("hidden");
@@ -140,11 +195,11 @@
   }
 
   function describeVideoError() {
-    const err = videoEl.error;
+    var err = videoEl.error;
     if (!err) return "video decode/network error";
-    const names = { 1: "MEDIA_ERR_ABORTED", 2: "MEDIA_ERR_NETWORK", 3: "MEDIA_ERR_DECODE", 4: "MEDIA_ERR_SRC_NOT_SUPPORTED" };
-    const codeName = names[err.code] || `CODE_${err.code}`;
-    return err.message ? `${codeName}: ${err.message}` : codeName;
+    var names = { 1: "MEDIA_ERR_ABORTED", 2: "MEDIA_ERR_NETWORK", 3: "MEDIA_ERR_DECODE", 4: "MEDIA_ERR_SRC_NOT_SUPPORTED" };
+    var codeName = names[err.code] || "CODE_" + err.code;
+    return err.message ? codeName + ": " + err.message : codeName;
   }
 
   function showStandby(title, sub) {
@@ -155,9 +210,10 @@
     reportStatus("idle", null);
   }
 
-  function playCurrentItem() {
+  // preferStored retries an item from the display's own copy after the server failed.
+  function playCurrentItem(preferStored) {
     clearTimers();
-    const gen = ++playGeneration;
+    var gen = ++playGeneration;
     if (!currentItems || currentItems.length === 0) {
       showStandby("Connected — Waiting for Media", "Upload videos or photos in the Control Centre to start playback.");
       return;
@@ -166,8 +222,8 @@
     if (currentIndex >= currentItems.length) currentIndex = 0;
     if (currentIndex < 0) currentIndex = currentItems.length - 1;
 
-    const item = currentItems[currentIndex];
-    const singleVideoLoop = currentItems.length === 1 && item.type === "video" && currentSpec.loop !== false;
+    var item = currentItems[currentIndex];
+    var singleVideoLoop = currentItems.length === 1 && item.type === "video" && currentSpec.loop !== false;
     standbyEl.classList.add("hidden");
 
     if (item.type === "video") {
@@ -178,29 +234,28 @@
       videoEl.onplaying = null;
       videoEl.loop = singleVideoLoop;
       videoEl.muted = adminMuted;
-      videoEl.src = mediaUrl(item.filename);
       videoEl.classList.remove("hidden");
 
-      videoEl.onplaying = () => {
+      videoEl.onplaying = function () {
         if (gen !== playGeneration) return;
         retryDelay = 3000;
         updateAudioHint();
         reportStatus(paused ? "paused" : "playing", item);
       };
 
-      const startPlay = () => {
+      var startPlay = function () {
         if (paused || gen !== playGeneration) return;
-        const p = videoEl.play();
-        if (p && typeof p.catch === "function") {
-          p.catch((err) => {
+        var p = videoEl.play();
+        if (p && typeof p["catch"] === "function") {
+          p["catch"](function (err) {
             if (gen !== playGeneration || (err && err.name === "AbortError")) return;
             // Browser autoplay policy fallback: retry muted automatically so playback never stalls.
             if (!videoEl.muted) {
               videoEl.muted = true;
               updateAudioHint();
-              const p2 = videoEl.play();
-              if (p2 && typeof p2.catch === "function") {
-                p2.catch((err2) => {
+              var p2 = videoEl.play();
+              if (p2 && typeof p2["catch"] === "function") {
+                p2["catch"](function (err2) {
                   if (gen !== playGeneration || (err2 && err2.name === "AbortError")) return;
                   reportStatus("error", item, String(err2));
                 });
@@ -212,22 +267,40 @@
         }
       };
 
-      videoEl.onended = () => {
+      videoEl.onended = function () {
         if (gen !== playGeneration) return;
         if (!singleVideoLoop) advance(1);
       };
-      videoEl.onerror = () => {
+      videoEl.onerror = function () {
         if (gen !== playGeneration) return;
-        const detail = describeVideoError();
-        reportStatus("error", item, detail);
-        retryTimer = setTimeout(() => {
-          if (gen === playGeneration) advance(1);
-        }, retryDelay);
-        retryDelay = Math.min(30000, retryDelay * 2);
+        var detail = describeVideoError();
+        if (videoBlobUrl && !preferStored && connected()) {
+          playCurrentItem(); // this TV cannot play the stored copy, but the server is back
+          return;
+        }
+        if (!preferStored && !videoBlobUrl) {
+          window.MediaCache.get(item, function (blob) {
+            if (gen !== playGeneration) return;
+            if (blob) playCurrentItem(true);
+            else skipAfterError(gen, item, detail);
+          });
+          return;
+        }
+        skipAfterError(gen, item, detail);
       };
 
-      startPlay();
-      reportStatus(paused ? "paused" : "playing", item);
+      sourceFor(item, preferStored, function (url, blobUrl) {
+        if (gen !== playGeneration) {
+          if (blobUrl) URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        var old = videoBlobUrl;
+        videoBlobUrl = blobUrl;
+        videoEl.src = url;
+        if (old) URL.revokeObjectURL(old);
+        startPlay();
+        reportStatus(paused ? "paused" : "playing", item);
+      });
       return;
     }
 
@@ -237,11 +310,12 @@
     videoEl.pause();
     videoEl.classList.add("hidden");
 
-    const nextImg = activeImgSlot === 0 ? imgA : imgB;
-    const prevImg = activeImgSlot === 0 ? imgB : imgA;
+    var nextImg = activeImgSlot === 0 ? imgA : imgB;
+    var prevImg = activeImgSlot === 0 ? imgB : imgA;
+    var slot = activeImgSlot;
     activeImgSlot = 1 - activeImgSlot;
 
-    nextImg.onload = () => {
+    nextImg.onload = function () {
       if (gen !== playGeneration) return;
       retryDelay = 3000;
       nextImg.classList.remove("hidden");
@@ -249,15 +323,36 @@
       reportStatus(paused ? "paused" : "playing", item);
       scheduleNextSlide();
     };
-    nextImg.onerror = () => {
+    nextImg.onerror = function () {
       if (gen !== playGeneration) return;
-      reportStatus("error", item, "image load error");
-      retryTimer = setTimeout(() => {
-        if (gen === playGeneration) advance(1);
-      }, retryDelay);
-      retryDelay = Math.min(30000, retryDelay * 2);
+      if (!preferStored && !imageBlobUrls[slot]) {
+        window.MediaCache.get(item, function (blob) {
+          if (gen !== playGeneration) return;
+          if (blob) playCurrentItem(true);
+          else skipAfterError(gen, item, "image load error");
+        });
+        return;
+      }
+      skipAfterError(gen, item, "image load error");
     };
-    nextImg.src = mediaUrl(item.filename);
+    sourceFor(item, preferStored, function (url, blobUrl) {
+      if (gen !== playGeneration) {
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
+        return;
+      }
+      var old = imageBlobUrls[slot];
+      imageBlobUrls[slot] = blobUrl;
+      nextImg.src = url;
+      if (old) URL.revokeObjectURL(old);
+    });
+  }
+
+  function skipAfterError(gen, item, detail) {
+    reportStatus("error", item, detail);
+    retryTimer = setTimeout(function () {
+      if (gen === playGeneration) advance(1);
+    }, retryDelay);
+    retryDelay = Math.min(30000, retryDelay * 2);
   }
 
   function scheduleNextSlide() {
@@ -266,13 +361,13 @@
       if (currentItems.length === 1 && currentSpec && currentSpec.loop === false) return;
       if (currentItems.length === 1) return; // Single image stays displayed cleanly.
     }
-    const sec = Math.max(2, Number(currentSpec?.slideDurationSec) || 8);
-    slideTimer = setTimeout(() => advance(1), sec * 1000);
+    var sec = Math.max(2, Number(currentSpec && currentSpec.slideDurationSec) || 8);
+    slideTimer = setTimeout(function () { advance(1); }, sec * 1000);
   }
 
   function advance(delta) {
     if (!currentItems || currentItems.length === 0) return;
-    const next = currentIndex + delta;
+    var next = currentIndex + delta;
     if (next >= currentItems.length && currentSpec && currentSpec.loop === false) {
       showStandby("Playback Finished", "Waiting for next command from Control Centre.");
       return;
@@ -304,30 +399,31 @@
 
   function renderCastFrame(data) {
     if (!castingActive) return;
-    const blob = data instanceof Blob ? data : new Blob([data]);
-    const nextUrl = URL.createObjectURL(blob);
-    castImg.onload = () => {
+    var blob = data instanceof window.Blob ? data : new window.Blob([data]);
+    var nextUrl = URL.createObjectURL(blob);
+    castImg.onload = function () {
       if (prevCastUrl && prevCastUrl !== nextUrl) {
         URL.revokeObjectURL(prevCastUrl);
       }
       prevCastUrl = nextUrl;
     };
-    castImg.onerror = () => {
+    castImg.onerror = function () {
       URL.revokeObjectURL(nextUrl);
     };
     castImg.src = nextUrl;
   }
 
   function applySync(msg) {
-    const nextSpec = msg.spec || { mode: "playlist", slideDurationSec: 8, loop: true };
-    const nextItems = msg.items || [];
-    const sameContent =
+    var nextSpec = msg.spec || { mode: "playlist", slideDurationSec: 8, loop: true };
+    var nextItems = msg.items || [];
+    window.MediaCache.sync(nextItems, mediaUrl);
+    var sameContent =
       currentSpec &&
       currentSpec.updatedAt === nextSpec.updatedAt &&
-      JSON.stringify(currentItems.map((i) => i.id)) === JSON.stringify(nextItems.map((i) => i.id));
+      JSON.stringify(currentItems.map(function (i) { return i.id; })) === JSON.stringify(nextItems.map(function (i) { return i.id; }));
 
     if (msg.tvName) {
-      standbyMeta.textContent = `${msg.tvName} (${deviceId}) · Server: ${serverHttp}`;
+      standbyMeta.textContent = msg.tvName + " (" + deviceId + ") · Server: " + serverHttp;
     }
     try {
       localStorage.setItem("tvctrl_last_sync", JSON.stringify(msg));
@@ -347,16 +443,22 @@
     playCurrentItem();
   }
 
+  // play() returns nothing on Chromium before 50.
+  function playQuietly() {
+    var p = videoEl.play();
+    if (p && typeof p["catch"] === "function") p["catch"](function () {});
+  }
+
   function playWithAutoplayFallback(item) {
-    const p = videoEl.play();
-    if (p && typeof p.catch === "function") {
-      p.catch((err) => {
+    var p = videoEl.play();
+    if (p && typeof p["catch"] === "function") {
+      p["catch"](function (err) {
         if (err && err.name === "AbortError") return;
         if (!videoEl.muted) {
           videoEl.muted = true;
-          const p2 = videoEl.play();
-          if (p2 && typeof p2.catch === "function") {
-            p2.catch((err2) => {
+          var p2 = videoEl.play();
+          if (p2 && typeof p2["catch"] === "function") {
+            p2["catch"](function (err2) {
               if (err2 && err2.name === "AbortError") return;
               reportStatus("error", item, String(err2));
             });
@@ -369,7 +471,7 @@
   }
 
   function handleCommand(msg) {
-    const item = currentItems[currentIndex];
+    var item = currentItems[currentIndex];
     switch (msg.action) {
       case "pause":
         paused = true;
@@ -399,7 +501,7 @@
         videoEl.muted = true;
         updateAudioHint();
         if (!paused && !videoEl.classList.contains("hidden") && videoEl.paused) {
-          videoEl.play().catch(() => {});
+          playQuietly();
         }
         reportStatus(paused ? "paused" : "playing", item);
         break;
@@ -407,24 +509,24 @@
         adminMuted = false;
         videoEl.muted = false;
         if (!paused && !videoEl.classList.contains("hidden")) {
-          let settled = false;
-          const recoverIfPaused = () => {
+          var settled = false;
+          var recoverIfPaused = function () {
             if (settled) return;
             settled = true;
             if (!paused && videoEl.paused) {
               // Browser autoplay policy paused the video when unmuting without a user gesture.
               videoEl.muted = true;
               updateAudioHint();
-              videoEl.play().catch(() => {});
+              playQuietly();
               reportStatus("playing", item, "Browser blocked unmuted audio — tap display once to allow sound");
             } else {
               updateAudioHint();
               reportStatus(paused ? "paused" : "playing", item);
             }
           };
-          const p = videoEl.play();
+          var p = videoEl.play();
           if (p && typeof p.then === "function") {
-            p.then(() => setTimeout(recoverIfPaused, 120)).catch(recoverIfPaused);
+            p.then(function () { setTimeout(recoverIfPaused, 120); }).catch(recoverIfPaused);
           } else {
             setTimeout(recoverIfPaused, 120);
           }
@@ -451,61 +553,63 @@
     }
   }
 
-  async function connectWS() {
-    const info = window.TVPlatform && window.TVPlatform.getDeviceInfo
-      ? await window.TVPlatform.getDeviceInfo().catch(() => ({}))
-      : {};
+  function connectWS() {
+    var platform = window.TVPlatform;
+    if (platform && platform.getDeviceInfo) platform.getDeviceInfo(openSocket);
+    else openSocket({});
+  }
 
-    let wsUrl = `${serverWs}/ws/tv?id=${encodeURIComponent(deviceId)}&type=${encodeURIComponent(info.displayType || displayType)}`;
+  function openSocket(info) {
+    var wsUrl = serverWs + "/ws/tv?id=" + encodeURIComponent(deviceId) + "&type=" + (encodeURIComponent(info.displayType || displayType));
     if (deviceToken) {
-      wsUrl += `&token=${encodeURIComponent(deviceToken)}`;
+      wsUrl += "&token=" + encodeURIComponent(deviceToken);
     }
     socket = new WebSocket(wsUrl);
     socket.binaryType = "blob";
 
-    socket.onopen = () => {
+    socket.onopen = function () {
       reconnectDelay = 2000;
       if (heartbeatTimer) clearInterval(heartbeatTimer);
-      heartbeatTimer = setInterval(() => {
+      heartbeatTimer = setInterval(function () {
         if (socket && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: "ping", deviceId }));
+          socket.send(JSON.stringify({ type: "ping", deviceId: deviceId }));
         }
       }, 25000);
       socket.send(JSON.stringify({
         type: "hello",
-        deviceId,
-        deviceToken,
+        deviceId: deviceId,
+        deviceToken: deviceToken,
         displayType: info.displayType || displayType,
         model: info.model || "",
         mac: info.mac || "",
       }));
     };
 
-    socket.onmessage = (ev) => {
+    socket.onmessage = function (ev) {
       if (typeof ev.data !== "string") {
         renderCastFrame(ev.data);
         return;
       }
       try {
-        const msg = JSON.parse(ev.data);
+        var msg = JSON.parse(ev.data);
         if (msg.type === "pending") {
-          showStandby("Awaiting Admin Approval", `Pairing Code: ${msg.pairingCode || "—"} · Approve this display in Vexel Control Centre.`);
+          showStandby("Awaiting Admin Approval", "Pairing Code: " + (msg.pairingCode || "—") + " · Approve this display in Vexel Control Centre.");
         } else if (msg.type === "admitted") {
           if (msg.deviceId) {
             deviceId = msg.deviceId;
-            try { localStorage.setItem("tvctrl_device_id", deviceId); } catch (_) {}
+            writeStore("tvctrl_device_id", deviceId);
+            // The address wins over storage on a reload, so it must carry the ID we were given.
+            if (qs.id && qs.id !== deviceId) updateQuery({ id: deviceId });
           }
           if (msg.deviceToken) {
             deviceToken = msg.deviceToken;
-            try { localStorage.setItem("tvctrl_device_token", deviceToken); } catch (_) {}
+            writeStore("tvctrl_device_token", deviceToken);
           }
-          standbyMeta.textContent = `Device ID: ${deviceId} · Server: ${serverHttp}`;
+          standbyMeta.textContent = "Device ID: " + deviceId + " · Server: " + serverHttp;
         } else if (msg.type === "rejected") {
           deviceToken = "";
-          try {
-            localStorage.removeItem("tvctrl_device_token");
-            localStorage.removeItem("tvctrl_last_sync");
-          } catch (_) {}
+          writeStore("tvctrl_device_token", "");
+          writeStore("tvctrl_last_sync", "");
           reconnectDelay = 30000;
           showStandby("Admission Rejected", msg.reason || "Contact an administrator to admit this display.");
         } else if (msg.type === "sync") applySync(msg);
@@ -515,7 +619,7 @@
       } catch (_) {}
     };
 
-    socket.onclose = () => {
+    socket.onclose = function () {
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
@@ -524,7 +628,7 @@
       reconnectDelay = Math.min(10000, reconnectDelay * 1.5);
     };
 
-    socket.onerror = () => {
+    socket.onerror = function () {
       try { socket.close(); } catch (_) {}
     };
   }
@@ -532,12 +636,12 @@
   function unlockAudioOnGesture() {
     if (!adminMuted && videoEl.muted && !paused && !videoEl.classList.contains("hidden")) {
       videoEl.muted = false;
-      const p = videoEl.play();
+      var p = videoEl.play();
       if (p && typeof p.then === "function") {
-        p.then(() => {
+        p.then(function () {
           updateAudioHint();
           reportStatus("playing", currentItems[currentIndex]);
-        }).catch(() => {
+        })["catch"](function () {
           videoEl.muted = true;
           updateAudioHint();
         });
@@ -547,17 +651,17 @@
       }
     }
   }
-  document.addEventListener("click", unlockAudioOnGesture, { passive: true });
-  document.addEventListener("touchend", unlockAudioOnGesture, { passive: true });
-  document.addEventListener("keydown", unlockAudioOnGesture, { passive: true });
+  document.addEventListener("click", unlockAudioOnGesture, false);
+  document.addEventListener("touchend", unlockAudioOnGesture, false);
+  document.addEventListener("keydown", unlockAudioOnGesture, false);
 
   // Load cached default/last sync immediately so TVs keep playing even if server is restarting.
   try {
-    const cached = localStorage.getItem("tvctrl_last_sync");
+    var cached = localStorage.getItem("tvctrl_last_sync");
     if (cached) {
       applySync(JSON.parse(cached));
     } else {
-      standbySub.textContent = `Connecting to ${serverHttp}...`;
+      standbySub.textContent = "Connecting to " + serverHttp + "...";
     }
   } catch (_) {}
 

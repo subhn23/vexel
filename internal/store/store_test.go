@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -63,6 +64,9 @@ func TestStoreAutoMergeAndEffectivePlaySpec(t *testing.T) {
 	st.SetClientKey("tv-lobby", "pair-secret-123")
 	if st.GetClientKey("tv-lobby") != "pair-secret-123" {
 		t.Fatal("expected GetClientKey to return persisted key")
+	}
+	if runtime.GOOS == "windows" {
+		return // Windows has no Unix permission bits to check
 	}
 	info, err := os.Stat(dataFile)
 	if err != nil {

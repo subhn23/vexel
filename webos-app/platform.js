@@ -4,66 +4,57 @@ window.TVPlatform = (function () {
     return !!(window.idcap || window.SCAP || window.Configuration || window.Signage);
   }
 
-  function lunaRequest(uri, params) {
-    return new Promise(function (resolve) {
-      try {
-        if (window.webOS && window.webOS.service && typeof window.webOS.service.request === "function") {
-          window.webOS.service.request(uri, {
-            method: params.method || "",
-            parameters: params.parameters || {},
-            onSuccess: function (res) { resolve(res || {}); },
-            onFailure: function () { resolve({}); }
-          });
-          return;
-        }
-        if (window.PalmServiceBridge) {
-          var bridge = new window.PalmServiceBridge();
-          bridge.onservicecallback = function (msg) {
-            try { resolve(JSON.parse(msg)); } catch (_) { resolve({}); }
-          };
-          bridge.call(uri + (params.method ? "/" + params.method : ""), JSON.stringify(params.parameters || {}));
-          return;
-        }
-      } catch (_) {}
-      resolve({});
-    });
+  // Calls done exactly once with the reply, or {} if there is none in time.
+  function lunaRequest(uri, params, done) {
+    var finished = false;
+    function finish(res) {
+      if (finished) return;
+      finished = true;
+      if (done) done(res || {});
+    }
+    setTimeout(finish, 3000);
+    try {
+      if (window.webOS && window.webOS.service && typeof window.webOS.service.request === "function") {
+        window.webOS.service.request(uri, {
+          method: params.method || "",
+          parameters: params.parameters || {},
+          onSuccess: finish,
+          onFailure: function () { finish({}); }
+        });
+        return;
+      }
+      if (window.PalmServiceBridge) {
+        var bridge = new window.PalmServiceBridge();
+        bridge.onservicecallback = function (msg) {
+          try { finish(JSON.parse(msg)); } catch (_) { finish({}); }
+        };
+        bridge.call(uri + (params.method ? "/" + params.method : ""), JSON.stringify(params.parameters || {}));
+        return;
+      }
+    } catch (_) {}
+    finish({});
   }
 
-  async function getDeviceInfo() {
-    var displayType = isSignageEnv() ? "signage" : (window.PalmSystem ? "consumer" : "browser");
-    var model = "";
-    var mac = "";
+  // Callback style rather than Promises, which the oldest TVs lack.
+  function getDeviceInfo(done) {
+    var info = { displayType: isSignageEnv() ? "signage" : (window.PalmSystem ? "consumer" : "browser"), model: "", mac: "" };
+    if (!window.PalmSystem) return done(info);
+    try {
+      info.model = JSON.parse(window.PalmSystem.deviceInfo || "{}").modelName || "";
+    } catch (_) {}
 
-    if (window.PalmSystem) {
-      try {
-        var devInfo = window.PalmSystem.deviceInfo ? JSON.parse(window.PalmSystem.deviceInfo) : {};
-        model = devInfo.modelName || "";
-      } catch (_) {}
-
-      // Attempt to read Signage / TV system info & Wi-Fi MAC if permitted.
-      var sys = await lunaRequest("luna://com.webos.service.tv.systemproperty", {
-        method: "getSystemInfo",
-        parameters: { keys: ["modelName", "firmwareVersion"] }
+    // Read system info and the MAC address where the TV permits it.
+    lunaRequest("luna://com.webos.service.tv.systemproperty", {
+      method: "getSystemInfo",
+      parameters: { keys: ["modelName", "firmwareVersion"] }
+    }, function (sys) {
+      if (sys.modelName) info.model = sys.modelName;
+      lunaRequest("luna://com.webos.service.connectionmanager", { method: "getInfo", parameters: {} }, function (net) {
+        if (net.wifiInfo && net.wifiInfo.macAddress) info.mac = net.wifiInfo.macAddress;
+        else if (net.wiredInfo && net.wiredInfo.macAddress) info.mac = net.wiredInfo.macAddress;
+        done(info);
       });
-      if (sys && sys.modelName) model = sys.modelName;
-
-      var net = await lunaRequest("luna://com.webos.service.connectionmanager", {
-        method: "getInfo",
-        parameters: {}
-      });
-      if (net && net.wifiInfo && net.wifiInfo.macAddress) {
-        mac = net.wifiInfo.macAddress;
-      } else if (net && net.wiredInfo && net.wiredInfo.macAddress) {
-        mac = net.wiredInfo.macAddress;
-      }
-
-      // Signage-specific API probe (IDCAP / SCAP).
-      if (window.idcap && typeof window.idcap.request === "function") {
-        displayType = "signage";
-      }
-    }
-
-    return { displayType: displayType, model: model, mac: mac };
+    });
   }
 
   function handlePower(action) {

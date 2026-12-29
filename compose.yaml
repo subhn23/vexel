@@ -1,0 +1,18 @@
+services:
+  vexel:
+    build: .
+    image: vexel
+    restart: unless-stopped
+    # Scanning for TVs and Wake-on-LAN use broadcasts, which do not cross
+    # Docker's own network. Host networking needs a Linux host; see the README.
+    network_mode: host
+    environment:
+      # Address TVs use to reach this server. Can also be set under Settings.
+      TVCTRL_PUBLIC_HOST: ${TVCTRL_PUBLIC_HOST:-}
+    volumes:
+      - data:/data
+      - media:/media
+
+volumes:
+  data:
+  media:

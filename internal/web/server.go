@@ -61,6 +61,11 @@ type Server struct {
 	trustedIPs     []net.IP
 	loginLimiter   *auth.LoginLimiter
 
+	links tvLinks
+
+	playingMu sync.Mutex
+	playing   map[string]string // what each TV was last told to play, by schedule
+
 	setupMu       sync.Mutex
 	pendingSetups map[string]*pendingAdminSetup
 }
@@ -166,10 +171,18 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/media/{id}", s.requireRole(s.handleDeleteMedia, store.RoleAdmin, store.RoleManager))
 	s.mux.HandleFunc("PUT /api/default-content", s.requireAdmin(s.handleSetDefaultContent))
 
+	// Schedules and server settings (Admin only)
+	s.mux.HandleFunc("POST /api/schedules", s.requireAdmin(s.handleSaveSchedule))
+	s.mux.HandleFunc("PUT /api/schedules/{id}", s.requireAdmin(s.handleSaveSchedule))
+	s.mux.HandleFunc("DELETE /api/schedules/{id}", s.requireAdmin(s.handleDeleteSchedule))
+	s.mux.HandleFunc("PUT /api/settings", s.requireAdmin(s.handleSetSettings))
+
 	// TV playback & commands (role-checked per TV inside handlers)
 	s.mux.HandleFunc("POST /api/tvs/{id}/play", s.requireRole(s.handlePlayOnTV, store.RoleAdmin, store.RoleManager))
 	s.mux.HandleFunc("POST /api/tvs/{id}/default", s.requireRole(s.handleRevertTVDefault, store.RoleAdmin, store.RoleManager))
 	s.mux.HandleFunc("POST /api/tvs/{id}/command", s.requireAuth(s.handleTVCommand))
+	s.mux.HandleFunc("GET /api/tvs/{id}/remote", s.requireAdmin(s.handleRemoteStatus))
+	s.mux.HandleFunc("POST /api/tvs", s.requireAdmin(s.handleAddTV))
 	s.mux.HandleFunc("PATCH /api/tvs/{id}", s.requireAdmin(s.handleUpdateTV))
 	s.mux.HandleFunc("DELETE /api/tvs/{id}", s.requireAdmin(s.handleDeleteTV))
 }
@@ -434,6 +447,9 @@ func (s *Server) requireMediaAccess(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if s.isApprovedTVMediaReq(r) {
+			// The packaged TV app runs from file:// and downloads media to cache it.
+			// The token in the request is the credential, so any origin is safe.
+			w.Header().Set("Access-Control-Allow-Origin", "*")
 			next(w, r)
 			return
 		}
@@ -693,7 +709,7 @@ func (s *Server) handleTVWS(w http.ResponseWriter, r *http.Request) {
 		admitted = true
 	} else if tok != "" && s.store.GetPlayerToken() != "" && constantTimeEqual(tok, s.store.GetPlayerToken()) {
 		// Explicit CLI enrollment token bypass: auto-approve and issue per-TV credential.
-		tv, devTok, err := s.store.ApprovePendingTV(tvID, remoteIP, mac, displayType, model, "", "")
+		tv, devTok, err := s.store.EnrollTV(tvID, remoteIP, mac, displayType, model)
 		if err == nil {
 			tvID = tv.ID
 			_ = conn.WriteJSON(hub.ServerMessage{Type: "admitted", DeviceID: tv.ID, DeviceToken: devTok})
@@ -960,10 +976,7 @@ func (s *Server) handleServeIPK(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetState(w http.ResponseWriter, r *http.Request) {
 	user, _ := s.authUser(r)
 	_, ipkErr := os.Stat(s.cfg.IPKPath)
-	host := s.cfg.PublicHost
-	if host == "" {
-		host = r.Host
-	}
+	host := s.publicHost(r, "")
 	lanIPs := localIPv4s()
 	tlsHost := hostOnly(host)
 	if (tlsHost == "" || tlsHost == "localhost" || tlsHost == "127.0.0.1") && len(lanIPs) > 0 {
@@ -986,6 +999,8 @@ func (s *Server) handleGetState(w http.ResponseWriter, r *http.Request) {
 		resp["media"] = s.store.ListMedia()
 		resp["defaultContent"] = s.store.GetDefaultContent()
 		resp["users"] = s.store.ListUsers()
+		resp["schedules"] = s.store.ListSchedules()
+		resp["settings"] = s.settingsView()
 		resp["server"] = map[string]any{
 			"host":       host,
 			"lanIPs":     lanIPs,
@@ -1199,92 +1214,74 @@ func (s *Server) handlePlayOnTV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if id == "all" {
-		allowedTVs := s.store.FilterTVsForUser(user)
-		if len(allowedTVs) == 0 && user.Role != store.RoleAdmin {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "no permitted displays"})
-			return
-		}
-		for _, tv := range allowedTVs {
-			s.hub.StopCastForTV(tv.ID)
-			_, _ = s.store.SetTVOverride(tv.ID, &spec)
-			s.hub.SyncTV(tv.ID)
-		}
-		s.hub.BroadcastAdminState()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-		return
-	}
-
-	targetTV, exists := s.store.GetTV(id)
-	if !exists {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("tv %q not found", id)})
-		return
-	}
-	if !store.CanUserAccessTV(user, targetTV) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "you do not have permission to manage this display"})
-		return
-	}
-
-	s.hub.StopCastForTV(id)
-	tv, err := s.store.SetTVOverride(id, &spec)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-		return
-	}
-	synced := s.hub.SyncTV(id)
-	s.hub.BroadcastAdminState()
-	writeJSON(w, http.StatusOK, map[string]any{"tv": tv, "pushedLive": synced})
+	s.setOverride(w, user, id, &spec)
 }
 
 func (s *Server) handleRevertTVDefault(w http.ResponseWriter, r *http.Request) {
 	user, _ := s.authUser(r)
-	id := r.PathValue("id")
-	if id == "all" {
-		allowedTVs := s.store.FilterTVsForUser(user)
-		if len(allowedTVs) == 0 && user.Role != store.RoleAdmin {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "no permitted displays"})
+	s.setOverride(w, user, r.PathValue("id"), nil)
+}
+
+// setOverride sets (or, with a nil spec, clears) the content of every TV that id
+// names: one TV, "group:<name>" or "all".
+func (s *Server) setOverride(w http.ResponseWriter, user *store.User, id string, spec *store.PlaySpec) {
+	targets, ok := s.resolveTargets(w, user, id)
+	if !ok {
+		return
+	}
+	resp := map[string]any{"ok": true, "count": len(targets)}
+	for _, target := range targets {
+		s.hub.StopCastForTV(target.ID)
+		tv, err := s.store.SetTVOverride(target.ID, spec)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		for _, tv := range allowedTVs {
-			s.hub.StopCastForTV(tv.ID)
-			_, _ = s.store.SetTVOverride(tv.ID, nil)
-			s.hub.SyncTV(tv.ID)
+		synced := s.hub.SyncTV(target.ID)
+		if tv.ID == id {
+			resp["tv"], resp["pushedLive"] = tv, synced
 		}
-		s.hub.BroadcastAdminState()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-		return
 	}
-
-	targetTV, exists := s.store.GetTV(id)
-	if !exists {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("tv %q not found", id)})
-		return
-	}
-	if !store.CanUserAccessTV(user, targetTV) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "you do not have permission to manage this display"})
-		return
-	}
-
-	s.hub.StopCastForTV(id)
-	tv, err := s.store.SetTVOverride(id, nil)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-		return
-	}
-	synced := s.hub.SyncTV(id)
 	s.hub.BroadcastAdminState()
-	writeJSON(w, http.StatusOK, map[string]any{"tv": tv, "pushedLive": synced})
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// resolveTargets returns the TVs id names that user may control, or writes the error.
+func (s *Server) resolveTargets(w http.ResponseWriter, user *store.User, id string) ([]*store.TV, bool) {
+	group, isGroup := strings.CutPrefix(id, store.GroupPrefix)
+	if id != "all" && !isGroup {
+		tv, exists := s.store.GetTV(id)
+		if !exists {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("tv %q not found", id)})
+			return nil, false
+		}
+		if !store.CanUserAccessTV(user, tv) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "you do not have permission to control this display"})
+			return nil, false
+		}
+		return []*store.TV{tv}, true
+	}
+	var targets []*store.TV
+	for _, tv := range s.store.FilterTVsForUser(user) {
+		if !isGroup || strings.EqualFold(tv.Group, group) {
+			targets = append(targets, tv)
+		}
+	}
+	if len(targets) == 0 && isGroup {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("no permitted displays in group %q", group)})
+		return nil, false
+	}
+	if len(targets) == 0 && user.Role != store.RoleAdmin {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "no permitted displays"})
+		return nil, false
+	}
+	return targets, true
 }
 
 func (s *Server) handleTVCommand(w http.ResponseWriter, r *http.Request) {
 	user, _ := s.authUser(r)
 	id := r.PathValue("id")
-	var req struct {
-		Action string `json:"action"`
-		Value  any    `json:"value,omitempty"`
-		AppID  string `json:"appId,omitempty"`
-		URL    string `json:"url,omitempty"`
-	}
+	var req tvCommand
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -1295,178 +1292,32 @@ func (s *Server) handleTVCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var targets []*store.TV
-	if id == "all" {
-		targets = s.store.FilterTVsForUser(user)
-		if len(targets) == 0 && user.Role != store.RoleAdmin {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "no permitted displays"})
-			return
-		}
-	} else {
-		tv, ok := s.store.GetTV(id)
-		if !ok {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tv not found"})
-			return
-		}
-		if !store.CanUserAccessTV(user, tv) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "you do not have permission to control this display"})
-			return
-		}
-		targets = append(targets, tv)
+	targets, ok := s.resolveTargets(w, user, id)
+	if !ok {
+		return
 	}
+	req.host = func(tvIP string) string { return s.publicHost(r, tvIP) }
 
-	results := make([]map[string]any, 0, len(targets))
-	for _, tv := range targets {
-		res := map[string]any{"id": tv.ID, "action": req.Action}
-		switch req.Action {
-		case "stop_cast":
-			s.hub.StopCastForTV(tv.ID)
-			res["ok"] = s.hub.SyncTV(tv.ID)
-
-		case "pause", "resume", "next", "prev", "reload", "mute", "unmute":
-			ok := s.hub.SendCommand(tv.ID, req.Action, req.Value)
-			res["ok"] = ok
-			log.Printf("TV command: user=%s tv=%s action=%s sent=%v", user.Username, tv.ID, req.Action, ok)
-
-		case "volume":
-			vol, ok := parseVolume(req.Value)
-			if !ok {
-				res["ok"] = false
-				res["error"] = "volume must be between 0 and 100"
-				break
-			}
-			res["ok"] = s.hub.SendCommand(tv.ID, req.Action, vol)
-
-		case "wake":
-			if tv.MAC == "" {
-				res["ok"] = false
-				res["error"] = "MAC address not set for this TV"
-			} else if err := lg.SendWOL(tv.MAC); err != nil {
-				res["ok"] = false
-				res["error"] = err.Error()
-			} else {
-				res["ok"] = true
-			}
-
-		case "power_off":
-			wsOK := s.hub.SendCommand(tv.ID, "power_off", nil)
-			if tv.IP != "" && tv.DisplayType != "signage" {
-				ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-				opts := lg.SSAPOptions{
-					PinnedFingerprint: s.store.GetTVFingerprint(tv.ID),
-					AllowInsecureWS:   s.cfg.AllowInsecureSSAP,
-				}
-				clientKey := s.store.GetClientKey(tv.ID)
-				ssapRes, err := lg.TurnOff(ctx, tv.IP, clientKey, opts)
-				cancel()
-				if ssapRes.ClientKey != "" && ssapRes.ClientKey != clientKey {
-					s.store.SetClientKey(tv.ID, ssapRes.ClientKey)
-				}
-				if ssapRes.TLSFingerprint != "" {
-					s.store.SetTVFingerprint(tv.ID, ssapRes.TLSFingerprint)
-				}
-				if err != nil && !wsOK {
-					res["ok"] = false
-					res["error"] = err.Error()
-				} else {
-					res["ok"] = true
-				}
-			} else {
-				res["ok"] = wsOK
-			}
-
-		case "launch_app", "launch_browser":
-			if tv.IP == "" {
-				res["ok"] = false
-				res["error"] = "TV IP unknown"
-				break
-			}
-			appID := req.AppID
-			var params map[string]any
-			if req.Action == "launch_browser" {
-				appID = "com.webos.app.browser"
-				targetURL := strings.TrimSpace(req.URL)
-				if targetURL == "" {
-					host := s.cfg.PublicHost
-					if host == "" {
-						host = r.Host
-					}
-					targetURL = fmt.Sprintf("http://%s/player/?id=%s&type=browser", host, url.QueryEscape(tv.ID))
-				} else if !isValidHTTPURL(targetURL) {
-					res["ok"] = false
-					res["error"] = "launch_browser url must use http or https with a valid host"
-					break
-				}
-				params = map[string]any{"target": targetURL}
-			} else {
-				if appID == "" {
-					appID = "com.vexel.player"
-				}
-				if !isValidAppID(appID) {
-					res["ok"] = false
-					res["error"] = "invalid appId"
-					break
-				}
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
-			opts := lg.SSAPOptions{
-				PinnedFingerprint: s.store.GetTVFingerprint(tv.ID),
-				AllowInsecureWS:   s.cfg.AllowInsecureSSAP,
-			}
-			clientKey := s.store.GetClientKey(tv.ID)
-			ssapRes, err := lg.LaunchApp(ctx, tv.IP, clientKey, appID, params, opts)
-			cancel()
-			if ssapRes.ClientKey != "" && ssapRes.ClientKey != clientKey {
-				s.store.SetClientKey(tv.ID, ssapRes.ClientKey)
-			}
-			if ssapRes.TLSFingerprint != "" {
-				s.store.SetTVFingerprint(tv.ID, ssapRes.TLSFingerprint)
-			}
+	// In parallel: one TV that is switched off must not hold up the rest.
+	results := make([]map[string]any, len(targets))
+	slots := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, tv := range targets {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			err := s.runTVCommand(r.Context(), tv, req)
+			res := map[string]any{"id": tv.ID, "action": req.Action, "ok": err == nil}
 			if err != nil {
-				res["ok"] = false
 				res["error"] = err.Error()
-			} else {
-				res["ok"] = true
 			}
-
-		case "toast":
-			if tv.IP == "" {
-				res["ok"] = false
-				res["error"] = "TV IP unknown"
-				break
-			}
-			msg, _ := req.Value.(string)
-			msg = truncateStr(strings.TrimSpace(msg), 200)
-			if msg == "" {
-				msg = "Connected to Vexel"
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-			opts := lg.SSAPOptions{
-				PinnedFingerprint: s.store.GetTVFingerprint(tv.ID),
-				AllowInsecureWS:   s.cfg.AllowInsecureSSAP,
-			}
-			clientKey := s.store.GetClientKey(tv.ID)
-			ssapRes, err := lg.ShowToast(ctx, tv.IP, clientKey, msg, opts)
-			cancel()
-			if ssapRes.ClientKey != "" && ssapRes.ClientKey != clientKey {
-				s.store.SetClientKey(tv.ID, ssapRes.ClientKey)
-			}
-			if ssapRes.TLSFingerprint != "" {
-				s.store.SetTVFingerprint(tv.ID, ssapRes.TLSFingerprint)
-			}
-			if err != nil {
-				res["ok"] = false
-				res["error"] = err.Error()
-			} else {
-				res["ok"] = true
-			}
-
-		default:
-			res["ok"] = false
-			res["error"] = "unknown action"
-		}
-		results = append(results, res)
+			log.Printf("TV command: user=%s tv=%s action=%s err=%v", user.Username, tv.ID, req.Action, err)
+			results[i] = res
+		}()
 	}
+	wg.Wait()
 
 	s.hub.BroadcastAdminState()
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
@@ -1497,37 +1348,52 @@ func (s *Server) handleUpdateTV(w http.ResponseWriter, r *http.Request) {
 		Group       string `json:"group"`
 		MAC         string `json:"mac"`
 		DisplayType string `json:"displayType"`
+
+		IP         *string `json:"ip"` // "" returns to automatic detection
+		AutoLaunch *bool   `json:"autoLaunch"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	mac := strings.TrimSpace(body.MAC)
-	if mac != "" {
-		hw, err := net.ParseMAC(mac)
-		if err != nil || len(hw) != 6 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid 6-byte MAC address"})
+	mac, err := parseMAC(body.MAC)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	current, ok := s.store.GetTV(id)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("tv %q not found", id)})
+		return
+	}
+	if body.IP != nil && *body.IP != "" && *body.IP != current.IP {
+		ip, err := parseTVIP(*body.IP)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		mac = strings.ToUpper(hw.String())
+		body.IP = &ip
 	}
 	dt := strings.TrimSpace(body.DisplayType)
 	if dt != "" && !isValidDisplayType(dt) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid displayType"})
 		return
 	}
-	tv, err := s.store.UpdateTVMeta(
-		id,
-		truncateStr(strings.TrimSpace(body.Name), 80),
-		truncateStr(strings.TrimSpace(body.Group), 40),
-		mac,
-		dt,
-	)
+	tv, err := s.store.UpdateTV(id, store.TVPatch{
+		Name:        truncateStr(strings.TrimSpace(body.Name), 80),
+		Group:       truncateStr(strings.TrimSpace(body.Group), 40),
+		MAC:         mac,
+		DisplayType: dt,
+		IP:          body.IP,
+		AutoLaunch:  body.AutoLaunch,
+	})
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
-	s.hub.SyncTV(id)
+	if !s.hub.IsCasting(id) { // a sync would end the cast
+		s.hub.SyncTV(id)
+	}
 	s.hub.BroadcastAdminState()
 	writeJSON(w, http.StatusOK, map[string]any{"tv": tv})
 }
@@ -1536,6 +1402,7 @@ func (s *Server) handleDeleteTV(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s.hub.StopCastForTV(id)
 	s.hub.DisconnectPlayer(id)
+	s.links.drop(id)
 	if err := s.store.DeleteTV(id); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return

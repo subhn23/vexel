@@ -420,8 +420,15 @@ func TestSecurityCommandAndXFFValidation(t *testing.T) {
 		t.Fatalf("tv dial: %v", err)
 	}
 	defer tvConn.Close()
+	// The handshake completes before the server registers the TV.
 	tv, ok := st.GetTV("tv-xff")
-	if !ok || tv.IP == "169.254.169.254" {
+	for end := time.Now().Add(3 * time.Second); !ok && time.Now().Before(end); tv, ok = st.GetTV("tv-xff") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !ok {
+		t.Fatal("TV was not registered")
+	}
+	if tv.IP == "169.254.169.254" {
 		t.Fatalf("expected X-Forwarded-For to be ignored from untrusted peer, got IP=%q", tv.IP)
 	}
 
