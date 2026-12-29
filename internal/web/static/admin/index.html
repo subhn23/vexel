@@ -39,6 +39,10 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M17 2l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 22l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
           <span>Default Loop</span>
         </button>
+        <button class="nav-pill-btn" data-view="schedule">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="16"></rect><path d="M3 10h18M8 2v5M16 2v5M12 13v3l2 1"></path></svg>
+          <span>Schedules</span>
+        </button>
         <button class="nav-pill-btn" data-view="users">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><path d="M20 8v6M23 11h-6"></path></svg>
           <span>Users</span>
@@ -118,6 +122,7 @@
             <button class="icon-circle" id="btnDiscover" title="Scan LG TVs (SSDP)">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="12" x2="18" y2="6"></line></svg>
             </button>
+            <button class="icon-circle" id="btnAddTV" title="Add a TV by IP address" aria-label="Add a TV by IP address">+</button>
             <div class="chips" id="tvFilterChips">
               <button class="chip active" data-filter="all">All Displays</button>
               <button class="chip" data-filter="online">Online</button>
@@ -169,6 +174,10 @@
                 </button>
               </div>
               <div class="btn-row mt10">
+                <button class="pill-btn soft" id="btnTVPlaylist">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h12M3 12h12M3 18h7"></path><polygon points="16 14 22 18 16 22 16 14"></polygon></svg>
+                  <span>Playlist…</span>
+                </button>
                 <button class="pill-btn soft" id="btnTVDefault">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
                   <span>Revert to Default</span>
@@ -233,6 +242,10 @@
                   </select>
                 </label>
                 <label>Wi-Fi / LAN MAC <input type="text" id="metaMAC" placeholder="AA:BB:CC:DD:EE:FF" /></label>
+                <label class="span2">IP address <input type="text" id="metaIP" placeholder="Detected automatically" inputmode="decimal" autocomplete="off" />
+                  <span id="metaIPHint"></span></label>
+                <label class="check span2"><input type="checkbox" id="metaAutoLaunch" /> Open the player when this TV comes online</label>
+                <p class="muted span2 hidden" id="metaLaunchNote"></p>
                 <button type="submit" class="pill-btn dark">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline></svg>
                   <span>Save Info</span>
@@ -269,6 +282,63 @@
                 </button>
               </div>
             </div>
+          </aside>
+
+          <aside id="tvRemote" class="bento-inspector tv-remote hidden" aria-label="TV remote">
+            <div class="inspector-head"><h2>Remote</h2></div>
+            <label class="mt10">Display <select id="remoteTV"></select></label>
+            <div class="remote-status" id="remoteStatus" role="status"></div>
+            <button type="button" class="pill-btn dark full" id="btnRemotePair">Pair TV</button>
+
+            <div class="remote-row three">
+              <button type="button" class="pill-btn soft" data-remote="wake">On</button>
+              <button type="button" class="pill-btn danger" data-remote="power_off">Off</button>
+              <button type="button" class="pill-btn soft" id="btnRemoteScreen" title="Turn the picture off while the TV stays on">Screen off</button>
+            </div>
+
+            <fieldset id="remoteKeys">
+              <div class="remote-pad" id="remotePad">
+                <button type="button" data-key="UP" style="grid-area:u" aria-label="Up">▲</button>
+                <button type="button" data-key="LEFT" style="grid-area:l" aria-label="Left">◀</button>
+                <button type="button" data-key="ENTER" style="grid-area:o" class="ok">OK</button>
+                <button type="button" data-key="RIGHT" style="grid-area:r" aria-label="Right">▶</button>
+                <button type="button" data-key="DOWN" style="grid-area:d" aria-label="Down">▼</button>
+              </div>
+              <div class="remote-row three">
+                <button type="button" class="pill-btn soft" data-key="BACK">Back</button>
+                <button type="button" class="pill-btn soft" data-key="HOME">Home</button>
+                <button type="button" class="pill-btn soft" data-key="EXIT">Exit</button>
+              </div>
+              <div class="remote-row three">
+                <button type="button" class="pill-btn soft" data-key="VOLUMEDOWN" aria-label="Volume down">Vol −</button>
+                <button type="button" class="pill-btn soft" id="btnRemoteMute">Mute</button>
+                <button type="button" class="pill-btn soft" data-key="VOLUMEUP" aria-label="Volume up">Vol +</button>
+              </div>
+              <div class="remote-row three">
+                <button type="button" class="pill-btn soft" data-key="CHANNELDOWN" aria-label="Channel down">Ch −</button>
+                <button type="button" class="pill-btn soft" data-key="MENU">Menu</button>
+                <button type="button" class="pill-btn soft" data-key="CHANNELUP" aria-label="Channel up">Ch +</button>
+              </div>
+              <div class="remote-row five">
+                <button type="button" class="pill-btn soft" data-key="REWIND" aria-label="Rewind">«</button>
+                <button type="button" class="pill-btn soft" data-key="PLAY" aria-label="Play">▶</button>
+                <button type="button" class="pill-btn soft" data-key="PAUSE" aria-label="Pause">❚❚</button>
+                <button type="button" class="pill-btn soft" data-key="STOP" aria-label="Stop">■</button>
+                <button type="button" class="pill-btn soft" data-key="FASTFORWARD" aria-label="Fast forward">»</button>
+              </div>
+              <details>
+                <summary>Number keys</summary>
+                <div class="remote-row three" id="remoteDigits"></div>
+              </details>
+              <label class="mt10">Input <select id="remoteInput"></select></label>
+              <label class="mt10">App <select id="remoteApp"></select></label>
+              <div class="remote-row two">
+                <button type="button" class="pill-btn soft" id="btnRemoteLaunch">Open</button>
+                <button type="button" class="pill-btn soft" id="btnRemoteClose">Close current</button>
+              </div>
+            </fieldset>
+            <div class="muted mt10" id="remoteInfo"></div>
+            <button type="button" class="pill-btn link xs" id="btnRemoteRepair">Pair again</button>
           </aside>
         </div>
       </section>
@@ -342,6 +412,50 @@
 
           <div class="section-label mt16">Playlist Order (leave unchecked to auto-play all matching library media)</div>
           <div id="defaultOrderList" class="order-list"></div>
+        </div>
+      </section>
+
+      <!-- SCHEDULES -->
+      <section id="view-schedule" class="view">
+        <div class="deploy-grid">
+          <div class="bento-panel">
+            <div class="panel-head">
+              <div>
+                <h2 id="schFormTitle">Add schedule</h2>
+                <p class="muted" id="schClock"></p>
+              </div>
+              <button type="button" class="pill-btn soft xs hidden" id="btnCancelSchedule">Cancel edit</button>
+            </div>
+            <form id="scheduleForm" class="meta-form">
+              <label>Name <input type="text" id="schName" maxlength="80" placeholder="e.g. Morning notices" required /></label>
+              <label>What it does
+                <select id="schKind">
+                  <option value="content">Play content</option>
+                  <option value="power_on">Turn TVs on</option>
+                  <option value="power_off">Turn TVs off</option>
+                </select>
+              </label>
+              <label class="span2">Displays <select id="schTarget"></select></label>
+              <div class="span2">
+                <div class="section-label">Days</div>
+                <div class="chips" id="schDays" role="group" aria-label="Days"></div>
+              </div>
+              <label>Start <input type="time" id="schStart" value="09:00" required /></label>
+              <label data-content-only>End <input type="time" id="schEnd" value="17:00" /></label>
+              <div class="span2" data-content-only>
+                <div class="section-label">Playlist</div>
+                <div class="order-list picker" id="schMedia"></div>
+              </div>
+              <label data-content-only>Seconds per photo <input type="number" id="schSlideSec" min="2" max="3600" value="8" /></label>
+              <label class="check" data-content-only><input type="checkbox" id="schMuted" /> Start muted</label>
+              <button type="submit" class="pill-btn dark" id="btnSaveSchedule">Add schedule</button>
+            </form>
+          </div>
+          <div class="bento-panel">
+            <h2>Schedules</h2>
+            <p class="muted">A schedule for one display beats one for its group, which beats one for all. Content you send during a scheduled slot plays until the slot ends.</p>
+            <div class="kv-list" id="scheduleList"></div>
+          </div>
         </div>
       </section>
 
@@ -425,6 +539,18 @@
       <!-- VIEW 6: SETTINGS -->
       <section id="view-settings" class="view">
         <div class="deploy-grid">
+          <div class="bento-panel">
+            <h2>Server</h2>
+            <p class="muted">The address TVs use to open the player, and the time zone schedules follow.</p>
+            <form id="serverForm" class="meta-form mt16" style="grid-template-columns: minmax(0, 1fr);">
+              <label>Public host <input type="text" id="setPublicHost" placeholder="control.lan:8080" autocomplete="off" />
+                <span id="setPublicHostHint"></span></label>
+              <label>Time zone <input type="text" id="setTimeZone" list="timeZones" placeholder="Same as the server" autocomplete="off" />
+                <span id="setTimeZoneHint"></span></label>
+              <datalist id="timeZones"></datalist>
+              <button type="submit" class="pill-btn dark">Save server settings</button>
+            </form>
+          </div>
           <div class="bento-panel">
             <h2>White-label</h2>
             <p class="muted">Show your organisation's name and logo on the sign-in screen, console, cast page and player.</p>
@@ -510,6 +636,44 @@
     </div>
   </div>
 
+  <!-- Playlist for a display, a group or all -->
+  <div id="playlistModal" class="modal-backdrop hidden">
+    <div class="modal wide">
+      <div class="modal-head">
+        <h3>Send a playlist</h3>
+        <button type="button" class="circle-btn" data-close-modal aria-label="Close">✕</button>
+      </div>
+      <form id="playlistForm" class="meta-form">
+        <label class="span2">Displays <select id="plTarget"></select></label>
+        <div class="order-list picker span2" id="plMedia"></div>
+        <label>Seconds per photo <input type="number" id="plSlideSec" min="2" max="3600" value="8" /></label>
+        <div class="check-col">
+          <label class="check"><input type="checkbox" id="plLoop" checked /> Loop</label>
+          <label class="check"><input type="checkbox" id="plMuted" /> Start muted</label>
+        </div>
+        <button type="submit" class="pill-btn dark">Play now</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add a TV by address -->
+  <div id="addTVModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Add a TV by IP address</h3>
+        <button type="button" class="circle-btn" data-close-modal aria-label="Close">✕</button>
+      </div>
+      <form id="addTVForm" class="meta-form" style="grid-template-columns: minmax(0, 1fr);">
+        <p class="muted">For networks where the scan cannot find it. The address is on the TV under Settings → Network.</p>
+        <label>IP address <input type="text" id="addIP" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off" required /></label>
+        <label>Name <input type="text" id="addName" maxlength="80" /></label>
+        <label>Group <input type="text" id="addGroup" maxlength="40" placeholder="Default" /></label>
+        <label>MAC address, to turn it on remotely <input type="text" id="addMAC" placeholder="Read from the TV when paired" /></label>
+        <button type="submit" class="pill-btn dark">Add TV</button>
+      </form>
+    </div>
+  </div>
+
   <!-- First-run admin setup -->
   <div id="setupModal" class="modal-backdrop auth-screen hidden">
     <div class="modal">
@@ -568,6 +732,8 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/admin/app.js"></script>
+  <script src="/admin/remote.js"></script>
+  <script src="/admin/schedule.js"></script>
   <script src="/admin/select.js"></script>
   <script src="/admin/brand.js"></script>
 </body>

@@ -53,6 +53,7 @@ type PendingTVInfo struct {
 	DisplayType string    `json:"displayType"`
 	Model       string    `json:"model,omitempty"`
 	ConnectedAt time.Time `json:"connectedAt"`
+	KnownAs     string    `json:"knownAs,omitempty"` // existing display this approval would reconnect
 }
 
 type pendingClient struct {
@@ -286,7 +287,11 @@ func (h *Hub) ListPending() []PendingTVInfo {
 	h.mu.RLock()
 	out := make([]PendingTVInfo, 0, len(h.pending))
 	for _, pc := range h.pending {
-		out = append(out, pc.info)
+		info := pc.info
+		if tv, ok := h.store.KnownTV(pc.preferredID, info.MAC); ok {
+			info.KnownAs = tv.Name
+		}
+		out = append(out, info)
 	}
 	h.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool {
@@ -640,6 +645,18 @@ func (h *Hub) StopCast(castID string) {
 	h.BroadcastAdminState()
 }
 
+// IsCasting reports whether a live screen cast is showing on a TV.
+func (h *Hub) IsCasting(tvID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, sess := range h.casts {
+		if sess.targets[tvID] {
+			return true
+		}
+	}
+	return false
+}
+
 // StopCastForTV removes a single TV from any active cast (e.g. when admin overrides/reverts).
 func (h *Hub) StopCastForTV(tvID string) {
 	h.mu.Lock()
@@ -696,6 +713,7 @@ func (h *Hub) buildSnapshotFor(userID string) map[string]any {
 			"media":          h.store.ListMedia(),
 			"defaultContent": h.store.GetDefaultContent(),
 			"users":          h.store.ListUsers(),
+			"schedules":      h.store.ListSchedules(),
 		}
 	}
 	u, ok := h.store.GetUser(userID)
@@ -711,6 +729,7 @@ func (h *Hub) buildSnapshotFor(userID string) map[string]any {
 			"media":          h.store.ListMedia(),
 			"defaultContent": h.store.GetDefaultContent(),
 			"users":          h.store.ListUsers(),
+			"schedules":      h.store.ListSchedules(),
 		}
 	case store.RoleManager:
 		return map[string]any{

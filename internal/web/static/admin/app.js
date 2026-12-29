@@ -7,6 +7,10 @@ const state = {
   users: [],
   defaultContent: null,
   server: null,
+  settings: null,
+  schedules: [],
+  metaFor: null, // display the identity form was filled for
+  metaDirty: false,
   selectedTvId: null,
   editingUserId: null,
   tvFilter: "all",
@@ -149,10 +153,12 @@ function applyRoleUI() {
 
   setVis('[data-view="media"]', canMedia);
   setVis('[data-view="default"]', admin);
+  setVis('[data-view="schedule"]', admin);
   setVis('[data-view="users"]', admin);
   setVis('[data-view="deploy"]', admin);
   setVis('[data-view="settings"]', admin);
   el("btnTestPlayer").classList.toggle("hidden", !admin);
+  el("btnAddTV").classList.toggle("hidden", !admin);
   el("btnDiscover").classList.toggle("hidden", !admin);
   el("btnQuickUploadJump").classList.toggle("hidden", !canMedia);
   el("btnRescan").classList.toggle("hidden", !admin);
@@ -163,7 +169,7 @@ function applyRoleUI() {
   if (isCastOnly()) {
     state.selectedTvId = null;
     if (state.view !== "displays") switchView("displays");
-  } else if (!admin && (state.view === "default" || state.view === "users" || state.view === "deploy" || state.view === "settings")) {
+  } else if (!admin && (state.view === "default" || state.view === "schedule" || state.view === "users" || state.view === "deploy" || state.view === "settings")) {
     switchView("displays");
   }
 }
@@ -214,6 +220,7 @@ function connectAdminWS() {
         if (msg.pendingTvs !== undefined) state.pendingTvs = msg.pendingTvs || [];
         if (msg.media !== undefined) state.media = msg.media || [];
         if (msg.users !== undefined) state.users = msg.users || [];
+        if (msg.schedules !== undefined) state.schedules = msg.schedules || [];
         if (msg.defaultContent) state.defaultContent = msg.defaultContent;
         syncDefaultOrder();
         renderAll();
@@ -239,6 +246,8 @@ async function loadInitial() {
   state.users = data.users || [];
   state.defaultContent = data.defaultContent || null;
   state.server = data.server || null;
+  state.settings = data.settings || null;
+  state.schedules = data.schedules || [];
   applyRoleUI();
   syncDefaultOrder();
   renderAll();
@@ -265,12 +274,15 @@ function switchView(viewName) {
     displays: "Vexel",
     media: "Media",
     default: "Default Loop",
+    schedule: "Schedules",
     users: "Users",
     deploy: "Deploy",
     settings: "Settings",
   };
   el("viewTitle").textContent = titles[viewName] || "Vexel";
+  if (viewName === "schedule") openScheduleView();
   if (viewName === "settings") {
+    showServerSettings();
     window.applyBranding().then((b) => {
       el("brandName").value = b.customName;
       showColor(b.color);
@@ -286,7 +298,7 @@ function renderAll() {
   el("kpiMedia").textContent = isCastOnly() ? "—" : state.media.length;
   el("kpiSlide").textContent = state.defaultContent?.slideDurationSec || 8;
   el("kpiMode").textContent = isCastOnly() ? "Cast Only" : formatMode(state.defaultContent?.mode);
-  el("kpiHost").textContent = state.server?.lanIPs?.[0] || state.server?.host || location.host;
+  el("kpiHost").textContent = state.settings?.publicHost || state.server?.lanIPs?.[0] || state.server?.host || location.host;
   el("dockTvCount").textContent = state.tvs.length;
   el("railSummary").textContent = `${onlineCount} of ${state.tvs.length} permitted display(s) connected`;
 
@@ -295,6 +307,7 @@ function renderAll() {
   renderInspector();
   renderMediaGrid();
   renderDefaultBuilder();
+  renderScheduleList();
   renderUsersView();
   renderDeployView();
 }
@@ -319,12 +332,13 @@ function renderPendingTVs() {
       <div class="tv-card-top">
         <div>
           <div class="pending-code">Code: ${escapeHTML(p.pairingCode)}</div>
+          ${p.knownAs ? `<div>Reconnects as <strong>${escapeHTML(p.knownAs)}</strong></div>` : ""}
           <div class="mono muted">${escapeHTML(p.ip)} · ${escapeHTML(p.displayType || "unknown")}${p.model ? " · " + escapeHTML(p.model) : ""}</div>
         </div>
       </div>
       <div class="pending-inputs">
-        <input type="text" class="pend-name" placeholder="Name (e.g. OPD Lobby)" />
-        <input type="text" class="pend-group" placeholder="Group (e.g. OPD)" value="Default" />
+        <input type="text" class="pend-name" placeholder="${p.knownAs ? "Keep name" : "Name (e.g. OPD Lobby)"}" />
+        <input type="text" class="pend-group" placeholder="${p.knownAs ? "Keep group" : "Group (e.g. OPD)"}" value="${p.knownAs ? "" : "Default"}" />
       </div>
       <div class="btn-row">
         <button type="button" class="pill-btn volt xs" data-approve-tv="${escapeAttr(p.tempId)}">${ICONS.check}<span>Approve</span></button>
@@ -429,7 +443,7 @@ function renderTVGrid() {
           <div class="tv-card-top">
             <div>
               <div class="tv-name">${escapeHTML(tv.name || tv.id)}</div>
-              <div class="tv-group">${escapeHTML(tv.group || "Default")}</div>
+              <div class="tv-group">${escapeHTML(tv.group || "Default")}${tv.activeSchedule ? ` · Schedule: ${escapeHTML(tv.activeSchedule)}` : ""}</div>
             </div>
             ${canControl ? `<button class="circle-btn" title="Inspect display">${ICONS.gear}</button>` : ""}
           </div>
@@ -487,7 +501,8 @@ function renderInspector() {
   const tv = state.tvs.find((t) => t.id === state.selectedTvId);
   if (!tv || isCastOnly()) {
     box.classList.add("hidden");
-    layout.classList.remove("with-inspector");
+    layout.classList.remove("with-inspector", "with-remote");
+    renderRemote(null);
     return;
   }
 
@@ -497,10 +512,24 @@ function renderInspector() {
   el("inspSub").textContent = tv.status?.error
     ? `${tv.id} · ${tv.ip || "no IP"} · ${tv.status.error}`
     : `${tv.id} · ${tv.ip || "no IP"}`;
-  el("metaName").value = tv.name || "";
-  el("metaGroup").value = tv.group || "Default";
-  el("metaType").value = tv.displayType || "unknown";
-  el("metaMAC").value = tv.mac || "";
+  // Live updates arrive every few seconds; they must not wipe what is being typed.
+  if (state.metaFor !== tv.id || !state.metaDirty) {
+    state.metaFor = tv.id;
+    state.metaDirty = false;
+    el("metaName").value = tv.name || "";
+    el("metaGroup").value = tv.group || "Default";
+    el("metaType").value = tv.displayType || "unknown";
+    el("metaMAC").value = tv.mac || "";
+    el("metaIP").value = tv.ip || "";
+    el("metaAutoLaunch").checked = !!tv.autoLaunch;
+  }
+  el("metaIPHint").textContent = tv.ipManual
+    ? "Set by hand. Clear it to detect the address automatically."
+    : "Detected automatically. Enter an address to fix it.";
+  el("metaLaunchNote").textContent = tv.autoLaunchNote || "";
+  el("metaLaunchNote").classList.toggle("hidden", !tv.autoLaunchNote);
+  layout.classList.toggle("with-remote", isAdmin());
+  renderRemote(isAdmin() ? tv : null);
 
   // Live controls need a connected player. Cast and revert are saved and apply
   // on reconnect; wake and launch are how an offline TV is brought back.
@@ -781,6 +810,9 @@ function openCastModal(mediaId) {
   } else {
     box.innerHTML = `
       <button class="pill-btn volt full" data-cast-target="all">Cast to ALL Permitted Displays (${state.tvs.length})</button>
+      ${tvGroups().map((g) => `
+        <button class="pill-btn soft full" data-cast-target="${escapeAttr("group:" + g.name)}">Group: ${escapeHTML(g.name)} (${g.count})</button>
+      `).join("")}
       ${state.tvs.map((tv) => `
         <button class="pill-btn soft full" data-cast-target="${escapeAttr(tv.id)}">
           ${escapeHTML(tv.name || tv.id)} (${tv.online ? "Online" : "Offline"} · ${escapeHTML(tv.ip || "—")})
@@ -813,7 +845,7 @@ async function playMediaOnTarget(targetId, mediaId) {
         muted: false,
       }),
     });
-    showToast(`Casting ${item.filename} to ${targetId === "all" ? "all permitted displays" : targetId}`);
+    showToast(`Casting ${item.filename} to ${targetName(targetId)}`);
   } catch (err) {
     showToast(err.message);
   }
@@ -826,15 +858,106 @@ async function sendTVCommand(targetId, action, value) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, value }),
     });
-    const first = res.results?.[0];
-    if (first && !first.ok && first.error) {
-      showToast(`${action} failed: ${first.error}`);
-    } else {
-      showToast(`Sent ${action}`);
-    }
+    const results = res.results || [];
+    const done = results.filter((r) => r.ok).length;
+    const failed = results.find((r) => !r.ok);
+    if (failed && !done) showToast(`${action} failed: ${failed.error || "display not reachable"}`);
+    else if (results.length > 1) showToast(`Sent ${action} to ${done} of ${results.length} displays`);
+    else showToast(`Sent ${action}`);
   } catch (err) {
     showToast(err.message);
   }
+}
+
+// Targets: a display ID, "group:<name>" or "all".
+function tvGroups() {
+  const groups = new Map(); // group names ignore case, as on the server
+  for (const tv of state.tvs) {
+    const name = tv.group || "Default";
+    const key = name.toLowerCase();
+    groups.set(key, { name: groups.get(key)?.name || name, count: (groups.get(key)?.count || 0) + 1 });
+  }
+  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function targetName(target) {
+  if (target === "all") return "all displays";
+  if (target.startsWith("group:")) return `group ${target.slice(6)}`;
+  return state.tvs.find((t) => t.id === target)?.name || "a removed display";
+}
+
+function fillTargetSelect(select, value) {
+  const options = [["all", `All displays (${state.tvs.length})`]]
+    .concat(tvGroups().map((g) => [`group:${g.name}`, `Group: ${g.name} (${g.count})`]))
+    .concat(state.tvs.map((tv) => [tv.id, tv.name || tv.id]));
+  if (value && !options.some(([v]) => v === value)) options.push([value, targetName(value)]);
+  select.replaceChildren(...options.map(([v, text]) => new Option(text, v)));
+  select.value = value || "all";
+}
+
+// An ordered list of the library with checkboxes. Returns a function that gives
+// the ticked IDs in order.
+function mediaPicker(box, chosen = []) {
+  const known = new Set(state.media.map((m) => m.id));
+  const ticked = new Set(chosen.filter((id) => known.has(id)));
+  const order = [...ticked, ...state.media.map((m) => m.id).filter((id) => !ticked.has(id))];
+  const names = new Map(state.media.map((m) => [m.id, m.filename]));
+
+  const button = (label, icon, disabled, onclick) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pill-btn soft xs icon-only";
+    b.innerHTML = icon;
+    b.setAttribute("aria-label", label);
+    b.disabled = disabled;
+    b.onclick = onclick;
+    return b;
+  };
+  const move = (from, to) => {
+    order.splice(to, 0, order.splice(from, 1)[0]);
+    draw();
+  };
+  const draw = () => {
+    if (!order.length) {
+      box.innerHTML = `<div class="empty">Upload media in the Media Library first.</div>`;
+      return;
+    }
+    box.replaceChildren(...order.map((id, i) => {
+      const row = document.createElement("div");
+      row.className = "order-item";
+      const label = document.createElement("label");
+      label.className = "check";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = ticked.has(id);
+      input.onchange = () => (input.checked ? ticked.add(id) : ticked.delete(id));
+      const name = document.createElement("span");
+      name.textContent = names.get(id);
+      label.append(input, name);
+      const actions = document.createElement("div");
+      actions.className = "inline-actions";
+      actions.append(
+        button("Move up", ICONS.up, i === 0, () => move(i, i - 1)),
+        button("Move down", ICONS.down, i === order.length - 1, () => move(i, i + 1)),
+      );
+      row.append(label, actions);
+      return row;
+    }));
+  };
+  draw();
+  return () => order.filter((id) => ticked.has(id));
+}
+
+let playlistIds = () => [];
+
+function openPlaylistModal(target) {
+  const now = state.tvs.find((t) => t.id === target)?.override;
+  fillTargetSelect(el("plTarget"), target);
+  playlistIds = mediaPicker(el("plMedia"), now?.mediaIds);
+  el("plSlideSec").value = now?.slideDurationSec || state.defaultContent?.slideDurationSec || 8;
+  el("plLoop").checked = now ? now.loop : true;
+  el("plMuted").checked = !!now?.muted;
+  el("playlistModal").classList.remove("hidden");
 }
 
 async function uploadFiles(fileList) {
@@ -914,6 +1037,66 @@ el("btnInspPlaySelected").onclick = () => {
   playMediaOnTarget(state.selectedTvId, el("inspMediaSelect").value);
 };
 
+el("btnTVPlaylist").onclick = () => openPlaylistModal(state.selectedTvId);
+el("playlistForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const mediaIds = playlistIds();
+  if (!mediaIds.length) {
+    showToast("Tick at least one video or photo");
+    return;
+  }
+  const target = el("plTarget").value;
+  try {
+    await api(`/api/tvs/${encodeURIComponent(target)}/play`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "playlist",
+        mediaIds,
+        slideDurationSec: Number(el("plSlideSec").value) || 8,
+        loop: el("plLoop").checked,
+        muted: el("plMuted").checked,
+      }),
+    });
+    el("playlistModal").classList.add("hidden");
+    showToast(`Playlist sent to ${targetName(target)}`);
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+document.querySelectorAll("[data-close-modal]").forEach((b) => {
+  b.onclick = () => b.closest(".modal-backdrop").classList.add("hidden");
+});
+
+el("btnAddTV").onclick = () => {
+  el("addTVForm").reset();
+  el("addTVModal").classList.remove("hidden");
+  el("addIP").focus();
+};
+el("addTVForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const { tv } = await api("/api/tvs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ip: el("addIP").value.trim(),
+        name: el("addName").value.trim(),
+        group: el("addGroup").value.trim(),
+        mac: el("addMAC").value.trim(),
+      }),
+    });
+    el("addTVModal").classList.add("hidden");
+    state.selectedTvId = tv.id;
+    if (!state.tvs.some((t) => t.id === tv.id)) state.tvs.push(tv);
+    renderAll();
+    showToast("TV added. Pair it from the remote to control it.");
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
 el("btnTVDefault").onclick = async () => {
   if (!state.selectedTvId) return;
   try {
@@ -939,9 +1122,13 @@ document.querySelectorAll("[data-tv-cmd]").forEach((b) => {
   };
 });
 
+el("tvMetaForm").addEventListener("input", () => { state.metaDirty = true; });
+el("tvMetaForm").addEventListener("change", () => { state.metaDirty = true; });
 el("tvMetaForm").onsubmit = async (e) => {
   e.preventDefault();
   if (!state.selectedTvId) return;
+  const tv = state.tvs.find((t) => t.id === state.selectedTvId);
+  const ip = el("metaIP").value.trim();
   try {
     await api(`/api/tvs/${encodeURIComponent(state.selectedTvId)}`, {
       method: "PATCH",
@@ -951,8 +1138,11 @@ el("tvMetaForm").onsubmit = async (e) => {
         group: el("metaGroup").value.trim(),
         displayType: el("metaType").value,
         mac: el("metaMAC").value.trim(),
+        autoLaunch: el("metaAutoLaunch").checked,
+        ip: ip === (tv?.ip || "") ? undefined : ip,
       }),
     });
+    state.metaDirty = false;
     showToast("Display saved");
   } catch (err) {
     showToast(err.message);
@@ -1091,6 +1281,35 @@ function escapeHTML(str) {
 function escapeAttr(str) {
   return escapeHTML(str);
 }
+
+// Settings: server address and time zone
+function showServerSettings() {
+  const s = state.settings;
+  if (!s) return;
+  el("setPublicHost").value = s.publicHost;
+  el("setTimeZone").value = s.timeZone;
+  el("setPublicHostHint").textContent = s.publicHost
+    ? `TVs open http://${s.publicHost}/player/`
+    : `Blank: ${s.publicHostFlag ? "using the startup setting" : "worked out automatically"}, currently ${state.server?.host || "unknown"}`;
+  el("setTimeZoneHint").textContent = `Schedules see ${s.serverTime} (${s.zone})`;
+}
+
+el("timeZones").append(...(Intl.supportedValuesOf?.("timeZone") || []).map((z) => new Option(z, z)));
+el("serverForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publicHost: el("setPublicHost").value, timeZone: el("setTimeZone").value }),
+    });
+    await loadInitial();
+    showServerSettings();
+    showToast("Server settings saved");
+  } catch (err) {
+    showToast(err.message);
+  }
+};
 
 // Settings: white-label
 async function saveBranding(path, opts, done) {

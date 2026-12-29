@@ -46,7 +46,7 @@ body { padding: 0; background: var(--bg-canvas); }
 label { font-size: 12px; letter-spacing: 0.32px; gap: 8px; }
 input[type="text"], input[type="number"], input[type="password"], input[type="search"], select, .pill-search {
   background: var(--bg-field); color: var(--text-primary); border: 0; border-bottom: 1px solid var(--border-strong); min-height: 40px; padding: 0 12px; font-family: inherit; font-size: 14px; }
-.modal input { min-height: 48px; font-size: 16px; }
+.modal input:not([type="checkbox"]) { min-height: 48px; font-size: 16px; }
 input:focus, select:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
 .bottom-dock { bottom: 0; background: var(--bg-surface); border: 1px solid var(--border-hairline); }
 .dock-pill { background: var(--bg-surface-muted); min-height: 32px; }
@@ -86,7 +86,7 @@ button, input, select { font-family: var(--font-sans); }
 /* Inspector fields shrink to the panel instead of overflowing it. */
 .bento-inspector { min-width: 0; }
 .bento-inspector .meta-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.bento-inspector input:not([type="range"]) { width: 100%; min-width: 0; }
+.bento-inspector input:not([type="range"]):not([type="checkbox"]) { width: 100%; min-width: 0; }
 
 /* Display state: coloured edge and status tag; disconnected cards recede. */
 .tv-card { position: relative; --tone: var(--border-strong); }
@@ -123,3 +123,40 @@ button, input, select { font-family: var(--font-sans); }
 [data-theme="dark"] [data-brand-logo] .logo-light, :root:not([data-theme="dark"]) [data-brand-logo] .logo-dark { display: none; }
 .logo-preview.light { background: #ffffff; color: #525252; }
 .logo-preview.dark { background: #161616; color: #c6c6c6; }
+
+/* Remote, playlists and schedules */
+.span2 { grid-column: 1 / -1; }
+.meta-form p { margin: 0; }
+input[type="time"] { background: var(--bg-field); color: var(--text-primary); border: 0; border-bottom: 1px solid var(--border-strong); min-height: 40px; padding: 0 12px; font-size: 14px; }
+.modal.wide { max-width: 560px; }
+.check-col { display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+.picker { max-height: 280px; overflow-y: auto; gap: 4px; }
+.picker .order-item { background: var(--bg-surface-muted); }
+.picker .check span { overflow-wrap: anywhere; }
+.sch-tag { margin: 0 0 0 6px; padding: 2px 8px; }
+.displays-layout > * { min-width: 0; }
+.displays-layout.with-remote { grid-template-columns: minmax(0, 1fr) 360px 264px; }
+.tv-remote fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.tv-remote fieldset:disabled { opacity: 0.45; }
+.tv-remote fieldset:disabled .pill-btn:disabled { opacity: 1; }
+.remote-status { margin: 12px 0; font-size: 14px; overflow-wrap: anywhere; }
+.remote-row { display: grid; gap: 4px; margin-top: 8px; }
+.remote-row.two { grid-template-columns: 1fr 1fr; }
+.remote-row.three { grid-template-columns: repeat(3, 1fr); }
+.remote-row.five { grid-template-columns: repeat(5, 1fr); }
+.remote-row .pill-btn { padding: 0 4px; font-size: 12px; }
+#remoteDigits button:last-child { grid-column: 2; }
+.remote-pad { display: grid; grid-template: ". u ." 56px "l o r" 56px ". d ." 56px / 1fr 1fr 1fr; gap: 4px; margin-top: 12px; }
+.remote-pad button { border: 0; background: var(--bg-surface-muted); color: var(--text-primary); font-size: 16px; cursor: pointer; }
+.remote-pad button:hover { filter: brightness(0.92); }
+.remote-pad button:active { background: var(--accent-brand); color: #fff; }
+.remote-pad .ok { background: var(--accent-brand); color: #fff; font-weight: 600; }
+.remote-pad button:disabled { cursor: not-allowed; }
+.tv-remote summary { margin-top: 10px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+@media (max-width: 1320px) {
+  .displays-layout.with-remote { grid-template-columns: minmax(0, 1fr) 264px; }
+  .displays-layout.with-remote .tv-grid { grid-column: 1 / -1; }
+}
+@media (max-width: 720px) {
+  .displays-layout.with-remote { grid-template-columns: minmax(0, 1fr); }
+}

@@ -17,6 +17,26 @@ A zero-dependency Go Control Centre + unified LG webOS TV & Signage player app.
 
 ---
 
+## Running with Docker
+
+```bash
+TVCTRL_PUBLIC_HOST=control.lan:8080 docker compose up -d --build
+```
+
+The container restarts with the machine. Accounts, settings and pairing keys are kept in the `data` volume and
+uploads in the `media` volume. To serve the packaged TV app, copy it in once:
+`docker compose cp webos-app/dist/player.ipk vexel:/data/player.ipk`.
+
+`compose.yaml` uses host networking, which needs a **Linux** host. On Docker Desktop (Windows or macOS), replace
+`network_mode: host` with `ports: ["8080:8080", "8443:8443"]`. Then:
+
+- Scanning for TVs and Wake-on-LAN do not work, because broadcasts do not leave Docker's network. Add TVs with the
+  **+** button on the Displays page, and turn them on another way.
+- Set the public host, because the container only knows its own internal address.
+- Every player appears to connect from Docker's address, so enter each TV's IP address by hand.
+
+---
+
 ## Deploying to LG TVs (No Static TV IPs)
 
 ### 1. Give the Go Server a DNS Name on Your Shared Wi-Fi DNS
@@ -55,6 +75,27 @@ This outputs `webos-app/dist/player.ipk`, which Go also serves automatically at 
 
 ---
 
+## Controlling TVs
+
+- **Remote:** select a display to open the remote beside its settings. Pair each TV once, with the TV on, and accept
+  the request on its screen. TVs paired with an earlier version need **Pair again** to allow the arrow keys, inputs
+  and app list. What works varies by model and webOS version.
+- **IP address:** detected automatically. An address you enter by hand is kept until you clear the field.
+- **Open the player when this TV comes online:** needs a paired TV. It opens the player only from the home screen or
+  screen saver, so it does not interrupt someone watching. A TV that Vexel itself has just turned on is always used.
+- **Schedules:** play content at set times, or turn TVs on and off. Turning on needs the TV's MAC address and **Turn
+  On via Wi-Fi**. Set the time zone under **Settings**; containers otherwise use UTC.
+- **Server outages:** players keep up to 512 MB of the current playlist (files up to 256 MB each) and carry on if the
+  server goes away. After a TV restarts, only the packaged app can start without the server, because the browser
+  player is loaded from it.
+
+### Supported webOS versions
+
+The player is written for webOS 3 and newer, including signage displays of that age. It is checked for syntax those
+browsers accept, but has not been tried on every model. The Control Centre itself needs a current browser.
+
+---
+
 ## Configuration Flags / Env Vars
 
 | Flag | Env Var | Default | Purpose |
@@ -67,4 +108,4 @@ This outputs `webos-app/dist/player.ipk`, which Go also serves automatically at 
 | `-brand-name` | `TVCTRL_BRAND_NAME` | `""` | White-label organisation name |
 | `-brand-logo` | `TVCTRL_BRAND_LOGO` | `""` | White-label logo file (svg or png) |
 | `-ssdp-sec` | `TVCTRL_SSDP_SEC` | `20` | SSDP discovery scan interval (`0` disables) |
-| `-public-host` | `TVCTRL_PUBLIC_HOST` | `""` | Optional host:port shown in UI (e.g. `control.lan:8080`) |
+| `-public-host` | `TVCTRL_PUBLIC_HOST` | `""` | Host:port TVs use to open the player (e.g. `control.lan:8080`); **Settings → Server** overrides it |

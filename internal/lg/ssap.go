@@ -9,13 +9,38 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"vexel/internal/ws"
 )
 
-var errCertMismatch = errors.New("ssap tls certificate fingerprint mismatch")
+const (
+	defaultSSAPPort = 3001
+	requestTimeout  = 8 * time.Second
+	pairTimeout     = 30 * time.Second
+)
+
+var (
+	errCertMismatch = errors.New("ssap tls certificate fingerprint mismatch")
+
+	// ErrNotPaired means the TV wants someone to accept a pairing prompt on screen.
+	ErrNotPaired = errors.New("TV is not paired; pair it from the remote and accept the prompt on the TV")
+)
+
+// RequestError is a refusal sent by the TV itself: the connection still works.
+type RequestError struct{ Message string }
+
+func (e *RequestError) Error() string {
+	if strings.HasPrefix(e.Message, "401") {
+		return "TV refused: " + e.Message + " (pair the TV again to grant this permission)"
+	}
+	return "TV refused: " + e.Message
+}
 
 type ssapMessage struct {
 	ID      string          `json:"id,omitempty"`
@@ -25,189 +50,268 @@ type ssapMessage struct {
 	Error   string          `json:"error,omitempty"`
 }
 
-type ssapRegisterResponsePayload struct {
-	ClientKey   string `json:"client-key"`
-	PairingType string `json:"pairingType"`
+// permissions asked for when pairing. A TV grants them once, so a TV paired
+// before an entry was added must be paired again to use it.
+var permissions = []string{
+	"LAUNCH", "LAUNCH_WEBAPP", "APP_TO_APP", "CLOSE", "TEST_OPEN", "TEST_PROTECTED",
+	"CONTROL_POWER", "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_TV_SCREEN",
+	"CONTROL_INPUT_TV", "CONTROL_INPUT_JOYSTICK", "CONTROL_INPUT_TEXT",
+	"CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_MOUSE_AND_KEYBOARD",
+	"READ_APP_STATUS", "READ_INSTALLED_APPS", "READ_RUNNING_APPS",
+	"READ_INPUT_DEVICE_LIST", "READ_TV_CHANNEL_LIST", "READ_CURRENT_CHANNEL",
+	"READ_NETWORK_STATE", "READ_POWER_STATE", "READ_SETTINGS",
+	"WRITE_NOTIFICATION_TOAST",
 }
 
-// SSAPOptions configures TLS pinning and fallback behavior for SSAP connections.
-type SSAPOptions struct {
-	PinnedFingerprint string
+// Options configures a connection to a TV.
+type Options struct {
+	ClientKey         string
+	PinnedFingerprint string // empty trusts the certificate seen first
 	AllowInsecureWS   bool
+	NoPrompt          bool // fail with ErrNotPaired instead of waiting for someone at the TV
+	Port              int  // 0 means 3001
 }
 
-// SSAPResult holds the outcome of an SSAP command, any newly issued client-key,
-// and the leaf TLS certificate SHA-256 fingerprint observed on wss://:3001.
-type SSAPResult struct {
-	ClientKey      string
-	TLSFingerprint string
-	Response       json.RawMessage
+// Session is a paired SSAP connection. Its methods are safe for concurrent use.
+type Session struct {
+	ClientKey      string // current pairing key, possibly just issued
+	TLSFingerprint string // SHA-256 of the TV's certificate; empty over plain ws
+
+	ip      string
+	port    string
+	tlsCfg  *tls.Config
+	conn    *ws.Conn
+	pointer *ws.Conn
+	mu      sync.Mutex
+	nextID  int
 }
 
-// SendSSAPCommand connects to an LG webOS TV over SSAP (wss://:3001 with TOFU pinning),
-// registers/pairs, and executes a single SSAP request URI.
-func SendSSAPCommand(ctx context.Context, ip, clientKey, uri string, payload any, opts SSAPOptions) (SSAPResult, error) {
-	conn, observedFP, err := dialSSAP(ctx, ip, opts)
-	if err != nil {
-		return SSAPResult{}, err
+// Connect opens an SSAP connection and registers with the TV.
+func Connect(ctx context.Context, ip string, opts Options) (*Session, error) {
+	s := &Session{ip: ip, port: strconv.Itoa(defaultSSAPPort)}
+	if opts.Port != 0 {
+		s.port = strconv.Itoa(opts.Port)
 	}
-	defer conn.Close()
-
-	regPayload := map[string]any{
-		"forcePairing": false,
-		"pairingType":  "PROMPT",
-		"manifest": map[string]any{
-			"manifestVersion": 1,
-			"appVersion":      "1.0.0",
-			"permissions": []string{
-				"LAUNCH",
-				"LAUNCH_WEBAPP",
-				"APP_TO_APP",
-				"CLOSE",
-				"TEST_OPEN",
-				"CONTROL_POWER",
-				"CONTROL_AUDIO",
-				"CONTROL_DISPLAY",
-				"CONTROL_INPUT_MEDIA_PLAYBACK",
-				"READ_INSTALLED_APPS",
-				"READ_RUNNING_APPS",
-				"WRITE_NOTIFICATION_TOAST",
-			},
-		},
+	if err := s.dial(ctx, opts); err != nil {
+		return nil, err
 	}
-	if clientKey != "" {
-		regPayload["client-key"] = clientKey
+	if err := s.register(ctx, opts); err != nil {
+		s.Close()
+		return nil, err
 	}
-
-	regBytes, _ := json.Marshal(regPayload)
-	if err := conn.WriteJSON(ssapMessage{
-		ID:      "register_0",
-		Type:    "register",
-		Payload: regBytes,
-	}); err != nil {
-		return SSAPResult{}, err
-	}
-
-	// Wait for registration confirmation (may prompt user on consumer TVs the very first time).
-	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
-	issuedKey := clientKey
-	for {
-		_, raw, err := conn.ReadMessage()
-		if err != nil {
-			return SSAPResult{}, fmt.Errorf("ssap register read: %w", err)
-		}
-		var msg ssapMessage
-		if err := json.Unmarshal(raw, &msg); err != nil {
-			continue
-		}
-		if msg.Type == "error" {
-			return SSAPResult{}, fmt.Errorf("ssap register error: %s", msg.Error)
-		}
-		if msg.Type == "registered" {
-			var rp ssapRegisterResponsePayload
-			_ = json.Unmarshal(msg.Payload, &rp)
-			if rp.ClientKey != "" {
-				issuedKey = rp.ClientKey
-			}
-			break
-		}
-	}
-
-	if uri == "" {
-		return SSAPResult{ClientKey: issuedKey, TLSFingerprint: observedFP}, nil
-	}
-
-	reqBytes, _ := json.Marshal(payload)
-	if payload == nil {
-		reqBytes = json.RawMessage("{}")
-	}
-	if err := conn.WriteJSON(ssapMessage{
-		ID:      "cmd_1",
-		Type:    "request",
-		URI:     uri,
-		Payload: reqBytes,
-	}); err != nil {
-		return SSAPResult{ClientKey: issuedKey, TLSFingerprint: observedFP}, err
-	}
-
-	_ = conn.SetReadDeadline(time.Now().Add(8 * time.Second))
-	for {
-		_, raw, err := conn.ReadMessage()
-		if err != nil {
-			return SSAPResult{ClientKey: issuedKey, TLSFingerprint: observedFP}, fmt.Errorf("ssap command read: %w", err)
-		}
-		var msg ssapMessage
-		if err := json.Unmarshal(raw, &msg); err != nil {
-			continue
-		}
-		if msg.ID != "cmd_1" {
-			continue
-		}
-		if msg.Type == "error" {
-			return SSAPResult{ClientKey: issuedKey, TLSFingerprint: observedFP}, fmt.Errorf("ssap command error: %s", msg.Error)
-		}
-		return SSAPResult{ClientKey: issuedKey, TLSFingerprint: observedFP, Response: msg.Payload}, nil
-	}
+	return s, nil
 }
 
-func dialSSAP(ctx context.Context, ip string, opts SSAPOptions) (*ws.Conn, string, error) {
-	var observedFP string
-	tlsCfg := &tls.Config{
-		InsecureSkipVerify: true, // LG TVs use self-signed certificates on :3001; verified via TOFU VerifyPeerCertificate below.
+func (s *Session) dial(ctx context.Context, opts Options) error {
+	s.tlsCfg = &tls.Config{
+		InsecureSkipVerify: true, // LG TVs use self-signed certificates; the fingerprint is pinned below instead.
 		MinVersion:         tls.VersionTLS12,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
 				return errors.New("ssap peer presented no certificate")
 			}
 			sum := sha256.Sum256(rawCerts[0])
-			observedFP = hex.EncodeToString(sum[:])
-			if opts.PinnedFingerprint != "" && !strings.EqualFold(opts.PinnedFingerprint, observedFP) {
-				return fmt.Errorf("%w: expected %s got %s", errCertMismatch, opts.PinnedFingerprint, observedFP)
+			seen := hex.EncodeToString(sum[:])
+			pinned := opts.PinnedFingerprint
+			if pinned == "" {
+				pinned = s.TLSFingerprint // later sockets must be the same TV
 			}
+			if pinned != "" && !strings.EqualFold(pinned, seen) {
+				return fmt.Errorf("%w: expected %s got %s", errCertMismatch, pinned, seen)
+			}
+			s.TLSFingerprint = seen
 			return nil
 		},
 	}
 
-	conn, err := ws.DialTLS(ctx, fmt.Sprintf("wss://%s:3001", ip), tlsCfg)
+	conn, err := ws.DialTLS(ctx, "wss://"+net.JoinHostPort(s.ip, s.port), s.tlsCfg)
 	if err == nil {
-		return conn, observedFP, nil
+		s.conn = conn
+		return nil
 	}
 	// Never downgrade to plaintext if TLS certificate pinning explicitly failed.
 	if errors.Is(err, errCertMismatch) || !opts.AllowInsecureWS {
-		return nil, "", fmt.Errorf("failed wss://%s:3001: %w", ip, err)
+		return fmt.Errorf("cannot reach TV at %s:%s: %w", s.ip, s.port, err)
 	}
-	conn2, err2 := ws.Dial(ctx, fmt.Sprintf("ws://%s:3000", ip), false)
-	if err2 == nil {
-		return conn2, "", nil
+	conn, err2 := ws.Dial(ctx, "ws://"+net.JoinHostPort(s.ip, "3000"), false)
+	if err2 != nil {
+		return fmt.Errorf("cannot reach TV at %s:%s (%v) or port 3000 (%w)", s.ip, s.port, err, err2)
 	}
-	return nil, "", fmt.Errorf("failed wss://%s:3001 (%v) and ws://%s:3000 (%w)", ip, err, ip, err2)
+	s.conn = conn
+	s.TLSFingerprint = ""
+	return nil
 }
 
-// LaunchApp launches a webOS app (custom .ipk ID or com.webos.app.browser) with optional params.
-func LaunchApp(ctx context.Context, ip, clientKey, appID string, params map[string]any, opts SSAPOptions) (SSAPResult, error) {
-	payload := map[string]any{"id": appID}
-	if len(params) > 0 {
-		payload["params"] = params
+func (s *Session) register(ctx context.Context, opts Options) error {
+	payload := map[string]any{
+		"forcePairing": false,
+		"pairingType":  "PROMPT",
+		"manifest": map[string]any{
+			"manifestVersion": 1,
+			"appVersion":      "1.1.0",
+			"permissions":     permissions,
+		},
 	}
-	return SendSSAPCommand(ctx, ip, clientKey, "ssap://system.launcher/launch", payload, opts)
+	if opts.ClientKey != "" {
+		payload["client-key"] = opts.ClientKey
+	}
+	raw, _ := json.Marshal(payload)
+	if err := s.conn.WriteJSON(ssapMessage{ID: "register_0", Type: "register", Payload: raw}); err != nil {
+		return err
+	}
+
+	_ = s.conn.SetReadDeadline(deadline(ctx, pairTimeout))
+	for {
+		msg, err := s.read()
+		if err != nil {
+			return fmt.Errorf("pairing was not accepted on the TV in time: %w", err)
+		}
+		var p struct {
+			ClientKey   string `json:"client-key"`
+			PairingType string `json:"pairingType"`
+		}
+		_ = json.Unmarshal(msg.Payload, &p)
+		switch {
+		case msg.Type == "error":
+			return &RequestError{msg.Error}
+		case msg.Type == "registered":
+			s.ClientKey = opts.ClientKey
+			if p.ClientKey != "" {
+				s.ClientKey = p.ClientKey
+			}
+			return nil
+		case p.PairingType != "" && opts.NoPrompt:
+			return ErrNotPaired
+		}
+	}
 }
 
-// TurnOff powers off an LG webOS TV via SSAP.
-func TurnOff(ctx context.Context, ip, clientKey string, opts SSAPOptions) (SSAPResult, error) {
-	return SendSSAPCommand(ctx, ip, clientKey, "ssap://system/turnOff", nil, opts)
+// read returns the next well-formed message.
+func (s *Session) read() (ssapMessage, error) {
+	for {
+		_, raw, err := s.conn.ReadMessage()
+		if err != nil {
+			return ssapMessage{}, err
+		}
+		var msg ssapMessage
+		if json.Unmarshal(raw, &msg) == nil {
+			return msg, nil
+		}
+	}
 }
 
-// SetVolume sets the system volume (0-100) via SSAP.
-func SetVolume(ctx context.Context, ip, clientKey string, volume int, opts SSAPOptions) (SSAPResult, error) {
-	return SendSSAPCommand(ctx, ip, clientKey, "ssap://audio/setVolume", map[string]any{"volume": volume}, opts)
+// Request sends one SSAP request ("audio/getVolume") and decodes the reply into
+// out, which may be nil. A *RequestError means the TV answered but refused.
+func (s *Session) Request(ctx context.Context, uri string, payload, out any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.request(ctx, uri, payload, out)
 }
 
-// SetMute mutes or unmutes the TV via SSAP.
-func SetMute(ctx context.Context, ip, clientKey string, mute bool, opts SSAPOptions) (SSAPResult, error) {
-	return SendSSAPCommand(ctx, ip, clientKey, "ssap://audio/setMute", map[string]any{"mute": mute}, opts)
+func (s *Session) request(ctx context.Context, uri string, payload, out any) error {
+	if payload == nil {
+		payload = struct{}{}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	s.nextID++
+	id := "cmd_" + strconv.Itoa(s.nextID)
+	if err := s.conn.WriteJSON(ssapMessage{ID: id, Type: "request", URI: "ssap://" + uri, Payload: body}); err != nil {
+		return err
+	}
+	_ = s.conn.SetReadDeadline(deadline(ctx, requestTimeout))
+	for {
+		msg, err := s.read()
+		if err != nil {
+			return fmt.Errorf("no reply from TV: %w", err)
+		}
+		if msg.ID != id {
+			continue
+		}
+		if msg.Type == "error" {
+			return &RequestError{msg.Error}
+		}
+		var status struct {
+			ReturnValue *bool  `json:"returnValue"`
+			ErrorText   string `json:"errorText"`
+		}
+		_ = json.Unmarshal(msg.Payload, &status)
+		if status.ReturnValue != nil && !*status.ReturnValue {
+			return &RequestError{status.ErrorText}
+		}
+		if out == nil || len(msg.Payload) == 0 {
+			return nil
+		}
+		return json.Unmarshal(msg.Payload, out)
+	}
 }
 
-// ShowToast displays an on-screen toast message on the TV via SSAP.
-func ShowToast(ctx context.Context, ip, clientKey, message string, opts SSAPOptions) (SSAPResult, error) {
-	return SendSSAPCommand(ctx, ip, clientKey, "ssap://system.notifications/createToast", map[string]any{"message": message}, opts)
+// Button presses one remote-control key; see IsButton for the accepted names.
+func (s *Session) Button(ctx context.Context, name string) error {
+	if !IsButton(name) {
+		return &RequestError{"unknown button " + name}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pointer == nil {
+		if err := s.openPointer(ctx); err != nil {
+			return err
+		}
+	}
+	return s.pointer.WriteText([]byte("type:button\nname:" + name + "\n\n"))
+}
+
+func (s *Session) openPointer(ctx context.Context) error {
+	var res struct {
+		SocketPath string `json:"socketPath"`
+	}
+	if err := s.request(ctx, "com.webos.service.networkinput/getPointerInputSocket", nil, &res); err != nil {
+		return err
+	}
+	u, err := url.Parse(res.SocketPath)
+	if err != nil || (u.Scheme != "wss" && u.Scheme != "ws") {
+		return errors.New("TV returned an unusable remote-control address")
+	}
+	// Only the path is taken from the reply: it must not send us to another host.
+	port := "3000"
+	if u.Scheme == "wss" {
+		port = s.port
+	}
+	u.Host = net.JoinHostPort(s.ip, port)
+	s.pointer, err = ws.DialTLS(ctx, u.String(), s.tlsCfg)
+	return err
+}
+
+// Close ends the connection.
+func (s *Session) Close() {
+	if s.pointer != nil {
+		_ = s.pointer.Close()
+	}
+	if s.conn != nil {
+		_ = s.conn.Close()
+	}
+}
+
+func deadline(ctx context.Context, max time.Duration) time.Time {
+	d := time.Now().Add(max)
+	if cd, ok := ctx.Deadline(); ok && cd.Before(d) {
+		return cd
+	}
+	return d
+}
+
+// Reachable reports whether the TV accepts control connections.
+func Reachable(ctx context.Context, ip string, port int) bool {
+	if port == 0 {
+		port = defaultSSAPPort
+	}
+	d := net.Dialer{Timeout: 2 * time.Second}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }

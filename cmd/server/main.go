@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	_ "time/tzdata" // named time zones work in minimal containers and on Windows
 
 	"vexel/internal/config"
 	"vexel/internal/hub"
@@ -45,6 +46,8 @@ func main() {
 	if cfg.SSDPIntervalSec > 0 {
 		go runSSDPScanner(ctx, st, h, time.Duration(cfg.SSDPIntervalSec)*time.Second)
 	}
+
+	go srv.Run(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,

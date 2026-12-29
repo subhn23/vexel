@@ -5,9 +5,10 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 mkdir -p "$DIST_DIR"
 
-# Keep styles.css and player.js synced from the Go server's static player folder.
-cp "$ROOT_DIR/../internal/web/static/player/styles.css" "$ROOT_DIR/styles.css"
-cp "$ROOT_DIR/../internal/web/static/player/player.js" "$ROOT_DIR/player.js"
+# Keep the player synced from the Go server's static player folder.
+for f in styles.css player.js cache.js; do
+  cp "$ROOT_DIR/../internal/web/static/player/$f" "$ROOT_DIR/$f"
+done
 
 if ! command -v ares-package >/dev/null 2>&1; then
   echo "Error: ares-package not found."

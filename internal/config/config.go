@@ -25,6 +25,7 @@ type Config struct {
 	RedirectHTTPS     bool
 	CORSOrigins       string
 	TrustedProxies    string
+	SSAPPort          int // LG control port; 0 means the standard 3001 (tests use another)
 }
 
 // Load parses flags and environment variables into a Config.

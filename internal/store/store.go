@@ -61,6 +61,13 @@ type TV struct {
 	LastSeen    time.Time      `json:"lastSeen"`
 	Override    *PlaySpec      `json:"override,omitempty"` // nil => uses DefaultContent
 	Status      PlaybackStatus `json:"status"`
+	IPManual    bool           `json:"ipManual,omitempty"`   // IP was typed in, so discovery must not change it
+	AutoLaunch  bool           `json:"autoLaunch,omitempty"` // open the player when the TV comes online
+
+	// Filled in on snapshots only.
+	Paired         bool   `json:"paired,omitempty"`
+	ActiveSchedule string `json:"activeSchedule,omitempty"` // name of the schedule choosing the content now
+	AutoLaunchNote string `json:"autoLaunchNote,omitempty"`
 }
 
 // MediaItem represents an uploaded or scanned video/photo in mediaDir.
@@ -106,6 +113,8 @@ type Branding struct {
 
 type persistedState struct {
 	Branding       Branding              `json:"branding"`
+	Settings       Settings              `json:"settings"`
+	Schedules      []*Schedule           `json:"schedules,omitempty"`
 	TVs            map[string]*TV        `json:"tvs"`
 	Media          map[string]*MediaItem `json:"media"`
 	Users          map[string]*User      `json:"users"`
@@ -132,6 +141,9 @@ type Store struct {
 	secrets     secretsState
 	adminTok    string
 	playerTok   string
+	loc         *time.Location
+	launchNotes map[string]string // auto-launch progress by TV, not persisted
+	now         func() time.Time
 }
 
 // New creates or loads a persistent Store and syncs files from mediaDir.
@@ -148,6 +160,9 @@ func New(dataFile, mediaDir string, defaultSlideSec int) (*Store, error) {
 		dataFile:    dataFile,
 		secretsFile: filepath.Join(dataDir, "secrets.json"),
 		mediaDir:    mediaDir,
+		loc:         time.Local,
+		launchNotes: make(map[string]string),
+		now:         time.Now,
 		state: persistedState{
 			TVs:   make(map[string]*TV),
 			Media: make(map[string]*MediaItem),
@@ -208,6 +223,11 @@ func New(dataFile, mediaDir string, defaultSlideSec int) (*Store, error) {
 				s.state.Users = loaded.Users
 			}
 			s.state.Branding = loaded.Branding
+			s.state.Settings = loaded.Settings
+			s.state.Schedules = loaded.Schedules
+			if loc, err := time.LoadLocation(loaded.Settings.TimeZone); err == nil && loaded.Settings.TimeZone != "" {
+				s.loc = loc
+			}
 			if loaded.DefaultContent.Mode != "" {
 				s.state.DefaultContent = loaded.DefaultContent
 			}
@@ -318,28 +338,10 @@ func (s *Store) UpsertPlayerTV(id, ip, mac, displayType, model string) *TV {
 	defer s.mu.Unlock()
 
 	tv, ok := s.state.TVs[id]
-	if !ok && ip != "" {
-		// Merge only if an SSDP-discovered record exists for the same verified peer IP.
-		for _, candidate := range s.state.TVs {
-			if candidate.IP == ip && strings.HasPrefix(candidate.ID, "ssdp-") {
-				tv = candidate
-				oldID := candidate.ID
-				delete(s.state.TVs, oldID)
-				candidate.ID = id
-				s.state.TVs[id] = candidate
-				if key, hasKey := s.secrets.TVClientKeys[oldID]; hasKey {
-					s.secrets.TVClientKeys[id] = key
-					delete(s.secrets.TVClientKeys, oldID)
-					_ = s.saveSecretsLocked()
-				}
-				if fp, hasFP := s.secrets.TVTLSFingerprints[oldID]; hasFP {
-					s.secrets.TVTLSFingerprints[id] = fp
-					delete(s.secrets.TVTLSFingerprints, oldID)
-					_ = s.saveSecretsLocked()
-				}
-				ok = true
-				break
-			}
+	if !ok {
+		if tv = s.stubAtLocked(ip); tv != nil {
+			s.renameTVLocked(tv, id)
+			ok = true
 		}
 	}
 
@@ -354,7 +356,7 @@ func (s *Store) UpsertPlayerTV(id, ip, mac, displayType, model string) *TV {
 		s.state.TVs[id] = tv
 	}
 
-	if ip != "" {
+	if ip != "" && !tv.IPManual {
 		tv.IP = ip
 	}
 	if mac != "" {
@@ -369,7 +371,7 @@ func (s *Store) UpsertPlayerTV(id, ip, mac, displayType, model string) *TV {
 	tv.Online = true
 	tv.LastSeen = time.Now()
 	_ = s.saveLocked()
-	return cloneTV(tv)
+	return s.snapshotLocked(tv)
 }
 
 // UpsertSSDPTV records or refreshes a TV discovered via LAN SSDP multicast.
@@ -379,9 +381,12 @@ func (s *Store) UpsertSSDPTV(usn, ip, model string) *TV {
 
 	var tv *TV
 	for _, candidate := range s.state.TVs {
-		if (usn != "" && candidate.SSDPUSN == usn) || (ip != "" && candidate.IP == ip) {
-			tv = candidate
+		if usn != "" && candidate.SSDPUSN == usn {
+			tv = candidate // the device's own identity beats an address it may have inherited
 			break
+		}
+		if ip != "" && candidate.IP == ip {
+			tv = candidate
 		}
 	}
 	if tv == nil {
@@ -403,7 +408,7 @@ func (s *Store) UpsertSSDPTV(usn, ip, model string) *TV {
 	if usn != "" {
 		tv.SSDPUSN = usn
 	}
-	if ip != "" {
+	if ip != "" && !tv.IPManual {
 		tv.IP = ip
 	}
 	if model != "" && tv.Model == "" {
@@ -412,7 +417,7 @@ func (s *Store) UpsertSSDPTV(usn, ip, model string) *TV {
 	tv.SSDPVisible = true
 	tv.LastSeen = time.Now()
 	_ = s.saveLocked()
-	return cloneTV(tv)
+	return s.snapshotLocked(tv)
 }
 
 // SetOffline marks a TV player offline.
@@ -437,30 +442,51 @@ func (s *Store) UpdateTVStatus(id string, st PlaybackStatus) {
 	}
 }
 
-// UpdateTVMeta updates admin-editable metadata (name, group, mac, displayType).
-func (s *Store) UpdateTVMeta(id, name, group, mac, displayType string) (*TV, error) {
+// TVPatch is an admin edit. Empty strings and nil pointers leave a field alone.
+type TVPatch struct {
+	Name        string
+	Group       string
+	MAC         string
+	DisplayType string
+	IP          *string // "" returns to automatic detection
+	AutoLaunch  *bool
+}
+
+// UpdateTV applies an admin edit to a TV.
+func (s *Store) UpdateTV(id string, p TVPatch) (*TV, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tv, ok := s.state.TVs[id]
 	if !ok {
 		return nil, fmt.Errorf("tv %q not found", id)
 	}
-	if name != "" {
-		tv.Name = name
+	if p.IP != nil && *p.IP != tv.IP {
+		if err := s.claimIPLocked(tv, *p.IP); err != nil {
+			return nil, err
+		}
+		if tv.IPManual = *p.IP != ""; tv.IPManual {
+			tv.IP = *p.IP
+		}
 	}
-	if group != "" {
-		tv.Group = group
+	if p.Name != "" {
+		tv.Name = p.Name
 	}
-	if mac != "" {
-		tv.MAC = strings.ToUpper(mac)
+	if p.Group != "" {
+		tv.Group = p.Group
 	}
-	if displayType != "" {
-		tv.DisplayType = displayType
+	if p.MAC != "" {
+		tv.MAC = strings.ToUpper(p.MAC)
+	}
+	if p.DisplayType != "" {
+		tv.DisplayType = p.DisplayType
+	}
+	if p.AutoLaunch != nil {
+		tv.AutoLaunch = *p.AutoLaunch
 	}
 	if err := s.saveLocked(); err != nil {
 		return nil, err
 	}
-	return cloneTV(tv), nil
+	return s.snapshotLocked(tv), nil
 }
 
 // EnsureSecrets initializes the session HMAC key and optional CLI/env overrides.
@@ -507,43 +533,56 @@ func (s *Store) GetSessionSecret() string {
 	return s.secrets.SessionSecret
 }
 
-// ApprovePendingTV admits a pending TV into the registry and issues a per-TV device token.
+// ApprovePendingTV admits a pending TV and issues its device token. A TV that is
+// already registered (see KnownTV) gets its own record back, so its name, group
+// and content survive.
 func (s *Store) ApprovePendingTV(preferredID, ip, mac, displayType, model, name, group string) (*TV, string, error) {
+	return s.admitTV(preferredID, ip, mac, displayType, model, name, group, false)
+}
+
+// EnrollTV admits a TV holding the shared enrolment token. Unlike approval, it
+// trusts the ID the player sends even while an earlier connection looks live,
+// because a reload reconnects before the old socket times out.
+func (s *Store) EnrollTV(preferredID, ip, mac, displayType, model string) (*TV, string, error) {
+	return s.admitTV(preferredID, ip, mac, displayType, model, "", "", true)
+}
+
+func (s *Store) admitTV(preferredID, ip, mac, displayType, model, name, group string, trustID bool) (*TV, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	id := sanitizeID(preferredID)
-	if id == "" || strings.HasPrefix(id, "pending-") || s.state.TVs[id] != nil {
+	id := s.resolveIDLocked(preferredID)
+	tv := s.knownTVLocked(id, mac)
+	if tv == nil && trustID {
+		tv = s.state.TVs[id]
+	}
+	if tv != nil {
+		id = tv.ID
+	} else if id == "" || strings.HasPrefix(id, "pending-") || s.state.TVs[id] != nil {
 		suffix, err := randomHex(4)
 		if err != nil {
 			return nil, "", err
 		}
 		id = "tv-" + suffix
 	}
-	tok, err := randomHex(24)
-	if err != nil {
-		return nil, "", err
+
+	tok := ""
+	if trustID {
+		tok = s.secrets.TVDeviceTokens[id] // keep it, so a reload does not lock out its own token
+	}
+	if tok == "" {
+		var err error
+		if tok, err = randomHex(24); err != nil {
+			return nil, "", err
+		}
 	}
 
-	var tv *TV
-	if ip != "" {
-		for _, candidate := range s.state.TVs {
-			if candidate.IP == ip && strings.HasPrefix(candidate.ID, "ssdp-") {
-				tv = candidate
-				oldID := candidate.ID
-				delete(s.state.TVs, oldID)
-				candidate.ID = id
-				s.state.TVs[id] = candidate
-				if key, ok := s.secrets.TVClientKeys[oldID]; ok {
-					s.secrets.TVClientKeys[id] = key
-					delete(s.secrets.TVClientKeys, oldID)
-				}
-				if fp, ok := s.secrets.TVTLSFingerprints[oldID]; ok {
-					s.secrets.TVTLSFingerprints[id] = fp
-					delete(s.secrets.TVTLSFingerprints, oldID)
-				}
-				break
-			}
+	if stub := s.stubAtLocked(ip); stub != nil && stub != tv {
+		if tv == nil {
+			tv = stub
+			s.renameTVLocked(stub, id)
+		} else {
+			s.absorbStubLocked(tv, stub)
 		}
 	}
 
@@ -564,7 +603,7 @@ func (s *Store) ApprovePendingTV(preferredID, ip, mac, displayType, model, name,
 	if group != "" {
 		tv.Group = group
 	}
-	if ip != "" {
+	if ip != "" && !tv.IPManual {
 		tv.IP = ip
 	}
 	if mac != "" {
@@ -586,7 +625,7 @@ func (s *Store) ApprovePendingTV(preferredID, ip, mac, displayType, model, name,
 	if err := s.saveLocked(); err != nil {
 		return nil, "", err
 	}
-	return cloneTV(tv), tok, nil
+	return s.snapshotLocked(tv), tok, nil
 }
 
 // VerifyTVToken checks whether token matches the issued per-TV credential for id.
@@ -628,7 +667,7 @@ func (s *Store) VerifyAnyTVToken(token string) bool {
 func (s *Store) SetClientKey(id, key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.state.TVs[id]; ok {
+	if _, ok := s.state.TVs[id]; ok && s.secrets.TVClientKeys[id] != key {
 		if key == "" {
 			delete(s.secrets.TVClientKeys, id)
 		} else {
@@ -656,7 +695,7 @@ func (s *Store) GetTVFingerprint(id string) string {
 func (s *Store) SetTVFingerprint(id, fp string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.state.TVs[id]; ok && fp != "" {
+	if _, ok := s.state.TVs[id]; ok && fp != "" && s.secrets.TVTLSFingerprints[id] != fp {
 		s.secrets.TVTLSFingerprints[id] = fp
 		_ = s.saveSecretsLocked()
 	}
@@ -675,13 +714,13 @@ func (s *Store) SetTVOverride(id string, spec *PlaySpec) (*TV, error) {
 	} else {
 		cp := *spec
 		cp.MediaIDs = append([]string(nil), spec.MediaIDs...)
-		cp.UpdatedAt = time.Now().UnixMilli()
+		cp.UpdatedAt = s.now().UnixMilli()
 		tv.Override = &cp
 	}
 	if err := s.saveLocked(); err != nil {
 		return nil, err
 	}
-	return cloneTV(tv), nil
+	return s.snapshotLocked(tv), nil
 }
 
 // DeleteTV removes a TV from the registry and deletes its persisted secrets.
@@ -691,10 +730,7 @@ func (s *Store) DeleteTV(id string) error {
 	if _, ok := s.state.TVs[id]; !ok {
 		return fmt.Errorf("tv %q not found", id)
 	}
-	delete(s.state.TVs, id)
-	delete(s.secrets.TVClientKeys, id)
-	delete(s.secrets.TVTLSFingerprints, id)
-	delete(s.secrets.TVDeviceTokens, id)
+	s.dropTVLocked(id)
 	_ = s.saveSecretsLocked()
 	return s.saveLocked()
 }
@@ -707,7 +743,7 @@ func (s *Store) GetTV(id string) (*TV, bool) {
 	if !ok {
 		return nil, false
 	}
-	return cloneTV(tv), true
+	return s.snapshotLocked(tv), true
 }
 
 // ListTVs returns all known TVs sorted by Name then ID.
@@ -716,7 +752,7 @@ func (s *Store) ListTVs() []*TV {
 	defer s.mu.RUnlock()
 	out := make([]*TV, 0, len(s.state.TVs))
 	for _, tv := range s.state.TVs {
-		out = append(out, cloneTV(tv))
+		out = append(out, s.snapshotLocked(tv))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name == out[j].Name {
@@ -755,15 +791,19 @@ func (s *Store) GetDefaultContent() PlaySpec {
 	return cp
 }
 
-// EffectivePlaySpec resolves what a TV should currently play (override or default),
+// EffectivePlaySpec resolves what a TV should currently play (schedule, override or default),
 // expanding empty MediaIDs to all available media items matching the mode.
 func (s *Store) EffectivePlaySpec(tvID string) (PlaySpec, []*MediaItem) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	spec := s.state.DefaultContent
-	if tv, ok := s.state.TVs[tvID]; ok && tv.Override != nil {
-		spec = *tv.Override
+	if tv, ok := s.state.TVs[tvID]; ok {
+		if sc := s.activeScheduleLocked(tv); sc != nil {
+			spec = *sc.Spec
+		} else if tv.Override != nil {
+			spec = *tv.Override
+		}
 	}
 
 	var resolved []*MediaItem
@@ -914,7 +954,7 @@ func (s *Store) pruneIfFullLocked() {
 		if oldestID == "" {
 			return
 		}
-		delete(s.state.TVs, oldestID)
+		s.dropTVLocked(oldestID)
 	}
 }
 
